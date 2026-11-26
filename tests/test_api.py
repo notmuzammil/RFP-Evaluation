@@ -3,6 +3,7 @@
 Uses a temporary data folder. The full flow runs on the CDNS RFP (skipped if absent); input checks use a tiny PDF
 made on the fly.
 """
+import os
 import shutil
 import tempfile
 import time
@@ -26,6 +27,10 @@ def tiny_pdf(text="Request for Proposal. Bidders must be registered with FBR.") 
 
 class ApiTest(unittest.TestCase):
     def setUp(self):
+        self._llm = os.environ.get("LLM_BASE_URL")
+        os.environ["LLM_BASE_URL"] = ""   # never call a real model from tests, even if .env configures one
+        self.addCleanup(lambda: os.environ.pop("LLM_BASE_URL") if self._llm is None
+                        else os.environ.__setitem__("LLM_BASE_URL", self._llm))
         self.tmp = tempfile.mkdtemp()
         self.client = TestClient(create_app(self.tmp))
         self.client.__enter__()

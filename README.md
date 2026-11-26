@@ -1,34 +1,72 @@
 # RFP Evaluation Pipeline
 
-Reads a Pakistan government tender (RFP) PDF and extracts eligibility criteria, evaluation criteria with marks,
-bid rules, securities, dates and required documents — every item with its RFP page number — and flags
-contradictions for a person to decide. Design: [plan.md](plan.md).
+Reads a Pakistan government tender (RFP) PDF — digital or scanned — and extracts eligibility criteria, evaluation
+criteria with marks, bid rules, securities, dates and required documents, every item with its RFP page. It flags
+contradictions for a person to decide, turns the requirements into questions for the company, and gives an
+eligibility verdict and estimated technical score from the answers. Design: [plan.md](plan.md).
 
-**Status: Phase 1 slice (Part A, digital PDFs, no LLM).** OCR for scanned pages, the LLM stages and the manager
-question flow come next.
-
-## Run
+## Start the app
 
     pip install -r requirements.txt
-    python -m rfp_pipeline "path/to/rfp.pdf"            # writes output/<name>.json and output/<name>.report.md
+    python -m app
 
-## Test
+Open **http://127.0.0.1:8000** (only reachable from this PC). Data is kept in `data/` (uploads, answers, company
+profile); OCR results are cached in `.cache/`.
 
-    python -m unittest discover -s tests -t . -v
+## Manual test, step by step
 
-`tests/test_cdns_rfp.py` checks the full CDNS RFP (P81748) against what a person read from it; it is skipped if the
-PDF is not at `~/Downloads/...` (or set `RFP_CDNS_PDF`).
+1. **Upload** a tender PDF on the first page. Keep "Read scanned pages with OCR" ticked for scanned files.
+   - Digital PDF (e.g. EPADS): ready in a few seconds.
+   - Scanned PDF: ~8–10 s per page the first time (an 80-page scan ≈ 13 min); progress is shown and the page
+     refreshes itself. Uploading the same file again is instant (cache).
+2. **Questions tab** — answer them; the verdict bar at the top updates with every answer.
+   - Numbers are typed as plain numbers (`150000000` or `150,000,000`); the PKR value is shown under the box.
+   - Yellow boxes are warnings: unclear RFP wording, contradictions, low OCR confidence. Check those first.
+   - "Open page" opens the PDF at the quoted page.
+3. **Findings tab** — everything extracted, with page links; "Needs a human decision" lists conflicts.
+4. **Report & files** — download the Markdown report or all data as JSON; see how the document was read.
+5. **Save answers to company profile** — the next tender then offers these answers as suggestions.
+
+What to look at while testing: are any eligibility criteria missing? any numbers wrong? any question unclear?
+Every finding cites its page, so it can be checked against the PDF quickly.
+
+## Optional: AI check with the Qwen model
+
+Copy `.env.example` to `.env` and fill in the Colab worker's link and key (see `colab/README.md`), or point it at
+the local Ollama. The AI makes yes/no questions more specific and flags ambiguous wording; its suggestions are
+validated (no number may be dropped or invented) and the app works the same without it.
+
+## Command line (no web page)
+
+    python -m rfp_pipeline "path/to/rfp.pdf"     # writes output/<name>.json and output/<name>.report.md
+
+## Tests
+
+    python -m unittest discover -s tests -t .
+
+The CDNS and SPHF tests use the real tenders and are skipped when the files are not found
+(`RFP_CDNS_PDF`, `RFP_SPHF_PDF`; the SPHF test also needs its OCR cache or `RFP_SLOW_TESTS=1`).
+
+## What it understands today
+
+| Document type | How it is read | Example |
+|---|---|---|
+| Federal EPADS tender (digital) | `EPADS_SBD` profile: Bid Data Sheet, eligibility table, evaluation criteria with marks and slabs | CDNS P81748 |
+| Bid Data Sheet as "ITB x.y — value" table (Sindh SPPRA, PPRA, World Bank style; scanned or digital) | `BDS_TABLE` profile: BDS values, qualification items a) b) c) … | SPHF PK-SPHF-21-NC-NCB |
+| Anything else | General rules only: bid security, validity, deadlines, penalties, uptime …; other requirements listed for review | — |
 
 ## Layout
 
 | Path | Stage (plan.md) | What it does |
 |---|---|---|
-| `rfp_pipeline/pdf_reader.py` | 1–3 | Opens the PDF, classifies pages (digital / mixed / scanned, ignoring watermarks), rebuilds lines from positioned text (joins justified words, keeps table columns apart) |
-| `rfp_pipeline/cleaning.py` | 4 | Removes repeating headers/footers, reads printed page numbers |
-| `rfp_pipeline/structure.py` | 5 | Sections from the printed table of contents (confirmed by headings), paragraphs |
-| `rfp_pipeline/profiles/epads.py` | 5–7 | EPADS template: Bid Data Sheet, Eligibility, Evaluation (marks + slabs), Required Services |
-| `rfp_pipeline/rules.py` | 6 | Keyword categories, facts stated anywhere (bid security, validity, penalty, uptime …), requirement candidates |
-| `rfp_pipeline/normalize.py` | 8 | PKR amounts (Million / Lac / Crore, "/-"), percentages, durations, EPADS dates, slab ranges |
-| `rfp_pipeline/pipeline.py` | 8–9 | Merges facts, flags conflicts, links knock-out criteria to scored ones, validates marks |
-| `rfp_pipeline/report.py` | 16 | Readable Markdown report |
-| `colab/` | §2.2 | Colab model worker with API key (for the LLM stages) |
+| `rfp_pipeline/pdf_reader.py`, `ocr.py` | 1–3 | Page classification (watermarks ignored), positioned lines; OCR of scanned pages with a second reading where a line seems missed |
+| `rfp_pipeline/cleaning.py` | 4 | Headers/footers, printed page numbers (PDF pages used when numbering is inconsistent) |
+| `rfp_pipeline/structure.py` | 5 | Sections from the table of contents or standard section names, standard text (ITB/GCC), paragraphs |
+| `rfp_pipeline/profiles/` | 5–7 | Template readers: `epads.py`, `bds_table.py` |
+| `rfp_pipeline/rules.py`, `normalize.py` | 6, 8 | Keyword categories, facts anywhere in the document; PKR, dates, durations, OCR text repair |
+| `rfp_pipeline/pipeline.py` | 8–9 | Fact merging, precedence (data sheet over standard text), conflicts, linking knock-out to scored criteria |
+| `rfp_pipeline/questions.py` | 10–13 | Questions (values per FY, counts, yes/no), one question for knock-out + marks |
+| `rfp_pipeline/llm.py` | 7, 12–13 | Optional AI rewording and ambiguity check, with validation |
+| `rfp_pipeline/evaluate.py` | 16 | Status per answer, verdict, score range, gaps |
+| `app/` | 14–17 | FastAPI backend, SQLite storage with answer history, company profile, web page |
+| `colab/` | §2.2 | Colab model worker with API key |

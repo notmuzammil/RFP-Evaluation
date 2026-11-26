@@ -17,7 +17,6 @@ from rfp_pipeline.evaluate import evaluate
 from .store import Store
 
 FRESH_DAYS = {"count": 180, "number": 180, "yes_no": 180, "checklist": 365}
-VALID_OPTIONS_KEY = "options"
 
 
 class AnswerError(ValueError):

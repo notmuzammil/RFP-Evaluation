@@ -119,6 +119,13 @@ class Extractor:
             elif when and re.search(r"opening", s):
                 best = max(when, key=lambda d: len(d["iso"]))
                 self._fact("bid_opening", "DATES", best["iso"], f"Bid opening: {best['raw']}", src)
+            m = re.search(r"(?:IFB|RFP|tender|bid)\s*title(?:\s*and\s*number)?\s*:\s*(.+?)\.?\s*(?:\(([^)]+)\))?\s*$",
+                          e["text"], re.I)
+            if m:
+                self._fact("subject", "OTHER", m.group(1).strip(), m.group(1).strip(), src)
+                if m.group(2):
+                    self._fact("contract_id", "OTHER", m.group(2).strip(),
+                               f"Tender / contract reference: {m.group(2).strip()}", src)
             m = re.search(r"number of copies\s*:?\s*(.+)", e["text"], re.I)
             if m:
                 self._fact("copies", "BID_RULES", m.group(1).strip(), f"Copies to submit: {m.group(1).strip()}", src)

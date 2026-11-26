@@ -785,7 +785,13 @@ Every change to rules, prompts or models is re-run on the gold set; metrics are 
 - Define JSON output schema.
 
 ### Phase 1 — Extraction MVP (Part A)
-**Progress (2026-11-26):** first slice built in `rfp_pipeline/` — digital PDFs, stages 1–9 without OCR or LLM, EPADS profile, conflict detection, eligibility↔evaluation linking, JSON + Markdown report. Verified on the CDNS RFP by 32 tests (`tests/`). Next: OCR for scanned pages (SPHF), generic profile for non-EPADS documents, LLM classification of candidates.
+**Progress (2026-11-26):**
+- Phase 1 done: stages 1–9 incl. OCR (RapidOCR, cached, second reading of pages with a suspected missed line), EPADS profile, `BDS_TABLE` profile for "ITB x.y — value" data sheets (Sindh/PPRA/World Bank style), precedence (data sheet over standard ITB text), conflict detection.
+- Phase 2 done: questions (stages 10–13, templates first), optional LLM rewording/ambiguity check with validation, evaluation and verdict (stage 16).
+- Phase 3 largely done: company profile with pre-fill and expiry rules (stages 14, 17), FastAPI app + web page, answer history (audit trail).
+- Verified on CDNS (digital EPADS) and SPHF (scanned Sindh) against the human summaries; 71 automated tests; browser-tested upload → answers → verdict → profile → pre-fill.
+- Not yet: corrigendum/amendment handling (no sample yet), multi-file packages, login/roles, Excel export, more templates (KPPRA, PPRA Punjab), candidate classification by LLM.
+
 
 - Stages 1–9 for digital PDFs first, then scanned/mixed.
 - Output: findings JSON + simple report with page references.

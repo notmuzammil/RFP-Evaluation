@@ -99,11 +99,14 @@ class QuestionBuilder:
              unit: str | None = None, profile_key: str | None = None, flags: list[str] | None = None,
              help_text: str = "") -> dict:
         fs = f if isinstance(f, list) else [f]
+        flags = list(flags or [])
+        for x in fs:   # warnings on the findings (OCR confidence, conflicts) belong on the question too
+            flags += [fl for fl in x.get("flags", []) if fl not in flags]
         q = {
             "qid": f"Q-{len(self.questions) + 1:02d}", "group": group, "mandatory": mandatory,
             "category": fs[0]["category"], "finding_ids": [x["id"] for x in fs], "text": text, "type": qtype,
             "options": ANSWER_OPTIONS[qtype], "fields": fields or [], "unit": unit, "rule": rule, "scoring": scoring,
-            "profile_key": profile_key, "source": _source(fs[0]), "flags": flags or [], "help": help_text.strip(),
+            "profile_key": profile_key, "source": _source(fs[0]), "flags": flags, "help": help_text.strip(),
         }
         self.questions.append(q)
         return q

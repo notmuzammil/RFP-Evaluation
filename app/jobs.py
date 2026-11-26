@@ -8,6 +8,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
+from rfp_pipeline.llm import LlmClient, load_config, review_questions
 from rfp_pipeline.pipeline import run
 from rfp_pipeline.questions import build_questions
 
@@ -48,6 +49,7 @@ class Jobs:
             result = run(self.store.folder(rfp_id) / "original.pdf", ocr=bool(rfp["ocr"]), progress=progress)
             progress("Writing questions", 0, 1)
             questions = build_questions(result)
+            result["processing"]["llm"] = self._llm_review(questions, result, progress)
             self.store.save_json(rfp_id, "result.json", result)
             self.store.save_json(rfp_id, "questions.json", questions)
             self.store.update_rfp(rfp_id, status="ready", stage="Done", done=1, total=1, note="")
@@ -55,6 +57,22 @@ class Jobs:
         except Exception as exc:  # the job must never die silently
             log.error("RFP %s failed:\n%s", rfp_id, traceback.format_exc())
             self.store.update_rfp(rfp_id, status="failed", stage="Failed", error=f"{type(exc).__name__}: {exc}")
+
+    @staticmethod
+    def _llm_review(questions: list[dict], result: dict, progress) -> dict:
+        """Optional AI check of the questions. Read from .env on every job, so a new Colab link needs no restart.
+        Any problem only skips the step: the template questions are complete on their own."""
+        cfg = load_config()
+        if cfg is None:
+            return {"skipped": "no LLM configured (set LLM_BASE_URL in .env)"}
+        try:
+            client = LlmClient(cfg)
+            if not client.available():
+                return {"skipped": f"LLM worker not reachable at {cfg.base_url}"}
+            return review_questions(questions, result, client, progress)
+        except Exception as exc:
+            log.warning("LLM review skipped: %s", exc)
+            return {"skipped": f"LLM review failed: {type(exc).__name__}: {exc}"}
 
     def shutdown(self) -> None:
         self.pool.shutdown(wait=False, cancel_futures=True)

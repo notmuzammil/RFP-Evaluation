@@ -45,6 +45,12 @@ class SphfRfpTest(unittest.TestCase):
         self.assertEqual(f["submission_deadline"]["data"]["value"], "2026-10-16T15:00")
         self.assertEqual(f["bid_opening"]["data"]["value"], "2026-10-16T15:00")
         self.assertEqual(f["bid_security_amount"]["sources"][0]["pdf_page"], 44)
+        self.assertEqual(f["contract_id"]["data"]["value"], "PK-SPHF-21-NC-NCB")
+        self.assertIn("Integrated Program Intelligence System", f["subject"]["data"]["value"])
+
+    def test_ocr_warning_reaches_the_question(self):
+        q = next(q for q in self.questions if "similar" in q["text"])
+        self.assertTrue(any("low OCR confidence" in fl for fl in q["flags"]))
 
     def test_four_qualification_requirements(self):
         elig = sorted((x for x in self.r["findings"] if "label" in x["data"]), key=lambda x: x["data"]["label"])

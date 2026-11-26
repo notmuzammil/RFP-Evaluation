@@ -222,7 +222,9 @@ async function viewRfp(id) {
       h("button", { class: state.tab === k ? "active" : "", role: "tab", onclick: () => { state.tab = k; state.renderBody(); } }, label)));
     body.replaceChildren(state.tab === "questions" ? renderQuestions(state) : state.tab === "findings" ? renderFindings(state) : renderReport(state));
   };
-  $view.replaceChildren(h("div", { class: "stack" }, header, verdict), tabs, body);
+  // the verdict is a direct child of the page so it stays pinned under the top bar while scrolling
+  verdict.style.marginTop = ".75rem";
+  $view.replaceChildren(header, verdict, tabs, body);
   state.renderVerdict(); state.renderBody();
 }
 
@@ -355,7 +357,9 @@ function renderQuestion(state, q) {
 
   updateStatus(state, q, statusEl);
   return h("div", { class: "card q" },
-    h("div", {}, badges, h("div", { class: "qtext" }, q.text), q.help ? h("div", { class: "help" }, q.help) : null,
+    h("div", {}, badges, h("div", { class: "qtext" }, q.text),
+      q.llm && q.llm.rewritten ? h("div", { class: "small muted", title: `Template wording: ${q.llm.template_text}` }, "Wording made specific by the AI model (numbers checked against the RFP)") : null,
+      q.help ? h("div", { class: "help" }, q.help) : null,
       q.flags.map(f => h("div", { class: "flag" }, "⚠ ", f)), prefill, inputs,
       h("div", { style: "margin-top:.6rem" }, comment), statusEl,
       q.scoring && q.scoring.slabs.length ? h("details", { class: "small", style: "margin-top:.4rem" }, h("summary", {}, "How marks are given"),
@@ -394,8 +398,10 @@ function renderFindings(state) {
   const flagged = F.filter(f => f.flags.length);
   section("Needs a human decision", flagged.map(f => h("tr", {}, h("td", {}, f.summary, f.flags.map(x => h("div", { class: "flag" }, x))), h("td", {}, pageLinks(id, f.sources)))), ["Item", "Pages"]);
   section("Key dates", by("DATES").map(f => h("tr", {}, h("td", {}, f.summary), h("td", {}, pageLinks(id, f.sources)))), ["Date", "Pages"]);
+  const overridden = f => (f.data.overridden || []).map(o => h("div", { class: "small muted" },
+    `Standard text elsewhere says “${o.display}” (p.${o.pages.join(", ")}) — set aside: ${o.why}.`));
   section("Bid rules and securities", by("ELIG_STRUCT", "BID_RULES", "SECURITY").filter(f => f.data.number === undefined && !f.flags.length)
-    .map(f => h("tr", {}, h("td", {}, f.summary), h("td", {}, pageLinks(id, f.sources)))), ["Rule", "Pages"]);
+    .map(f => h("tr", {}, h("td", {}, f.summary, overridden(f)), h("td", {}, pageLinks(id, f.sources)))), ["Rule", "Pages"]);
   section("Eligibility criteria", F.filter(f => f.data.requirement).sort((a, b) => a.data.number - b.data.number).map(f =>
     h("tr", {}, h("td", {}, f.data.number), h("td", {}, f.data.requirement), h("td", {}, f.data.document_required ? "Yes" : ""),
       h("td", {}, f.data.also_scored_in ? `criterion ${f.data.also_scored_in}` : ""), h("td", {}, pageLinks(id, f.sources)))),
@@ -412,8 +418,12 @@ function renderFindings(state) {
           h("td", {}, pageLinks(id, f.sources)))))))));
   }
   section("Other key terms", by("TECH_COMPLIANCE", "COMMERCIAL").map(f => h("tr", {}, h("td", {}, f.summary), h("td", {}, pageLinks(id, f.sources)))), ["Term", "Pages"]);
-  section("Other information", by("OTHER", "EVAL_METHOD").filter(f => !f.data.technical_marks).map(f =>
-    h("tr", {}, h("td", {}, f.summary, f.data.positions ? h("ol", {}, f.data.positions.map(p => h("li", {}, p.title))) : null), h("td", {}, pageLinks(id, f.sources)))), ["Item", "Pages"]);
+  section("Other information", by("OTHER", "EVAL_METHOD").filter(f => !f.data.technical_marks && !f.data.bds_entries).map(f =>
+    h("tr", {}, h("td", {}, f.data.text || f.summary, f.data.positions ? h("ol", {}, f.data.positions.map(p => h("li", {}, p.title))) : null), h("td", {}, pageLinks(id, f.sources)))), ["Item", "Pages"]);
+  const bds = F.find(f => f.data.bds_entries);
+  if (bds) out.append(h("details", { class: "card" }, h("summary", {}, `Bid Data Sheet — all ${bds.data.bds_entries.length} entries (tender-specific values that override the standard instructions)`),
+    h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Clause", "Value", "Page"].map(c => h("th", {}, c)))),
+      h("tbody", {}, bds.data.bds_entries.map(e => h("tr", {}, h("td", {}, e.clause), h("td", {}, e.text), h("td", {}, pageLink(id, e)))))))));
   const cands = result.candidates.filter(c => !c.boilerplate);
   if (cands.length) out.append(h("details", { class: "card" }, h("summary", {}, `Other requirement-like paragraphs to review (${cands.length}, standard text excluded)`),
     h("div", { class: "table-wrap" }, h("table", {}, h("tbody", {}, cands.map(c => h("tr", {},
@@ -439,6 +449,8 @@ function renderReport(state) {
         o.lines ? h("li", {}, `OCR: ${o.pages_read} page(s), ${o.lines} lines, mean confidence ${o.mean_confidence}, ${o.low_confidence_lines} low-confidence line(s)`) : null,
         h("li", {}, p.printed_page_offset !== null ? `Printed page = PDF page − ${p.printed_page_offset}` : "No printed page numbers found"),
         h("li", {}, `${p.sections_found} sections, ${p.paragraphs} paragraphs, ${result.findings.length} findings, ${state.questions.length} questions`),
+        p.llm ? h("li", {}, p.llm.skipped ? `AI check: skipped — ${p.llm.skipped}`
+          : `AI check (${p.llm.model}): ${p.llm.checked} question(s) checked, ${p.llm.rewritten} reworded, ${p.llm.rejected} rewording(s) rejected by validation, ${p.llm.ambiguous} flagged as ambiguous${p.llm.errors ? `, ${p.llm.errors} error(s)` : ""}`) : null,
         p.warnings.map(w => h("li", {}, h("span", { class: "badge warn" }, "warning"), " ", w)))));
 }
 

@@ -155,6 +155,15 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         store.delete_profile(key)
 
     # ---- web page -------------------------------------------------------------------------------------------
+    @app.middleware("http")
+    async def revalidate_page_files(request, call_next):
+        """Browsers must check for a newer page/script on every load (unchanged files answer 304, so it is cheap);
+        otherwise an update keeps running old JavaScript until the cache expires."""
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     @app.get("/", include_in_schema=False)
