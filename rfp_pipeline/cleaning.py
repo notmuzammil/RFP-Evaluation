@@ -12,6 +12,7 @@ from .models import Page
 
 BAND = 0.07            # top/bottom share of the page height where headers and footers live
 MIN_SHARE = 0.4        # a text must repeat on at least this share of pages to count as header/footer
+CONSISTENT_SHARE = 0.8  # printed page numbers are trusted only if this share of them follow one offset
 PRINTED_PAGE = [
     re.compile(r"\bpage\s+(\d{1,4})\s*(?:of|/)\s*\d{1,4}\b", re.I),
     re.compile(r"^(?:page\s+)?(\d{1,4})$", re.I),
@@ -52,8 +53,17 @@ def strip_headers_footers(pages: list[Page]) -> dict:
         page.lines = keep
 
     offsets = Counter(p.number - p.printed for p in pages if p.printed is not None)
+    numbered = sum(offsets.values())
+    offset, share = (offsets.most_common(1)[0][0], offsets.most_common(1)[0][1] / numbered) if numbered else (None, 0)
+    consistent = numbered >= max(3, len(pages) * 0.5) and share >= CONSISTENT_SHARE
+    if numbered and not consistent:
+        # numbering restarts per part, or OCR misread it: citing it would confuse; PDF page numbers are used instead
+        for p in pages:
+            p.printed = None
     return {
         "header_footer_patterns": sorted(repeating),
-        "pages_with_printed_number": sum(1 for p in pages if p.printed is not None),
-        "printed_page_offset": offsets.most_common(1)[0][0] if offsets else None,
+        "pages_with_printed_number": numbered if consistent else 0,
+        "printed_page_offset": offset if consistent else None,
+        "printed_numbering": "consistent" if consistent else ("inconsistent: PDF page numbers are used" if numbered
+                                                              else "none: PDF page numbers are used"),
     }

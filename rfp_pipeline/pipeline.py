@@ -17,7 +17,7 @@ from .normalize import search_text
 from .pdf_reader import LOW_CONF, read_pdf
 from .profiles import PROFILES
 from .rules import extract_facts, find_candidates
-from .structure import assign_sections, build_paragraphs, detect_sections
+from .structure import assign_sections, build_paragraphs, detect_sections, mark_boilerplate
 
 CATEGORY_ORDER = ["ELIG_LEGAL", "ELIG_FIN", "ELIG_TECH", "ELIG_STAFF", "ELIG_CERT", "ELIG_STRUCT", "SECURITY",
                   "BID_RULES", "EVAL_METHOD", "EVAL_TECH", "EVAL_FIN", "DOC_REQ", "DATES", "TECH_COMPLIANCE",
@@ -54,26 +54,40 @@ def merge_facts(facts: list[dict]) -> list[dict]:
         for f in items:
             # dates: "2026-10-16" and "2026-10-16T15:00" are the same deadline, one just gives the time too
             group = str(f["value"])[:10] if ISO_DATE.match(str(f["value"])) else str(f["value"])
-            v = values.setdefault(group, {"value": f["value"], "display": f["display"], "sources": []})
+            v = values.setdefault(group, {"value": f["value"], "display": f["display"], "sources": [],
+                                          "standard": True})
             if len(str(f["value"])) > len(str(v["value"])):
                 v["value"], v["display"] = f["value"], f["display"]
+            v["standard"] = v["standard"] and f.get("standard", False)
             if not any(_same_source(s, f["source"]) for s in v["sources"]):
                 v["sources"].append(f["source"])
+        # precedence (plan.md stage 9): the tender-specific value beats standard text such as the ITB
+        overridden = []
+        if any(not v["standard"] for v in values.values()):
+            overridden = [v for v in values.values() if v["standard"]]
+            values = {k: v for k, v in values.items() if not v["standard"]}
         category = items[0]["category"]
         kind = "mandatory" if category in MANDATORY_CATEGORIES else "informational"
         label = FACT_LABELS.get(key, key.replace("_", " ").capitalize())
+        notes = [{"value": v["value"], "display": v["display"],
+                  "pages": [s.printed_page or s.pdf_page for s in v["sources"]],
+                  "why": "stated in standard text; the tender-specific value prevails"} for v in overridden]
         if len(values) == 1:
             v = next(iter(values.values()))
             low = [s for s in v["sources"] if s.ocr_conf is not None and s.ocr_conf < LOW_CONF]
             flags = [f"low OCR confidence ({min(s.ocr_conf for s in low):.2f}): check this value on page "
                      f"{', '.join(str(s.printed_page or s.pdf_page) for s in low)}"] if low and len(low) == len(
                 v["sources"]) else []
-            findings.append({"category": category, "kind": kind, "summary": v["display"],
-                             "data": {"key": key, "value": v["value"], "confirmed_by_sources": len(v["sources"])},
+            data = {"key": key, "value": v["value"], "confirmed_by_sources": len(v["sources"])}
+            if notes:
+                data["overridden"] = notes
+            findings.append({"category": category, "kind": kind, "summary": v["display"], "data": data,
                              "sources": v["sources"], "flags": flags})
         else:
             listing = " | ".join(f"{v['display']} (p.{', '.join(str(s.printed_page or s.pdf_page) for s in v['sources'])})"
                                  for v in values.values())
+            if notes:
+                listing += " (standard-text values set aside: " + ", ".join(n["display"] for n in notes) + ")"
             findings.append({"category": category, "kind": kind,
                              "summary": f"CONFLICT — {label} is stated {len(values)} different ways: {listing}",
                              "data": {"key": key, "values": [{"value": v["value"], "display": v["display"],
@@ -113,14 +127,17 @@ def link_eligibility_to_evaluation(findings: list[dict]) -> None:
             best["data"].setdefault("also_eligibility", []).append(e["data"]["number"])
 
 
-def run(pdf: str | Path, ocr: bool = True) -> dict:
-    meta, pages = read_pdf(pdf, ocr=ocr)
+def run(pdf: str | Path, ocr: bool = True, progress=None) -> dict:
+    """progress(stage, done, total, note) is called as work advances (OCR reports per page)."""
+    report = progress or (lambda *a, **k: None)
+    report("Reading PDF", 0, 1)
+    meta, pages = read_pdf(pdf, ocr=ocr, progress=progress)
+    report("Finding sections and requirements", 0, 1)
     cleanup = strip_headers_footers(pages)
     sections = detect_sections(pages)
 
     profile = next((p for p in PROFILES if p.detect(cleanup, pages)), None)
-    if profile:
-        profile.mark_boilerplate(sections)
+    mark_boilerplate(sections)
     assign_sections(pages, sections)
     paragraphs = build_paragraphs(pages, sections)
 
@@ -134,9 +151,7 @@ def run(pdf: str | Path, ocr: bool = True) -> dict:
         findings += extractor.findings
         facts += extractor.facts
         warnings += extractor.warnings
-        parsed_sections = {s.title for s in sections
-                           if any(k in s.title.lower() for k in ("data sheet", "eligibility", "evaluation criteria",
-                                                                    "required services"))}
+        parsed_sections = {s.title for s in sections if any(k in s.title.lower() for k in profile.PARSED_SECTIONS)}
     facts += extract_facts(paragraphs)
     findings += merge_facts(facts)
     link_eligibility_to_evaluation(findings)

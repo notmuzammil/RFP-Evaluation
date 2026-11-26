@@ -56,6 +56,10 @@ class DateTest(unittest.TestCase):
         self.assertEqual(parse_datetimes("on 16th October 2026 at 03:00 PM")[0]["iso"], "2026-10-16T15:00")
         self.assertEqual(parse_datetimes("1st December, 2026")[0]["iso"], "2026-12-01")
 
+    def test_time_before_date(self):
+        self.assertEqual(parse_datetimes("opening: 03:00 pm on 16th October 2026, at Bungalow # 20")[0]["iso"],
+                         "2026-10-16T15:00")
+
     def test_impossible_date_is_dropped(self):
         self.assertEqual(parse_datetimes("31st September 2026"), [])
 
@@ -92,6 +96,12 @@ class TextTest(unittest.TestCase):
                          "Government of Sindh towards the cost of Sindh Flood Emergency Housing Reconstruction")
         self.assertEqual(repair_spaces("DEVELOPMENTANDDEPLOYMENTOFAN"), "DEVELOPMENT AND DEPLOYMENT OF AN")
         self.assertEqual(repair_spaces("SindhPeople's Housingfor"), "Sindh People's Housing for")
+
+    def test_ocr_digit_and_fullwidth_fixes(self):
+        self.assertEqual(repair_spaces("at least two (O2) years"), "at least two (02) years")
+        self.assertEqual(repair_spaces("one (O1) contract"), "one (01) contract")
+        self.assertEqual(repair_spaces("b？The firm （SPHF）"), "b?The firm (SPHF)")
+        self.assertEqual(repair_spaces("Our Office"), "Our Office")   # words with O are not numbers
 
     def test_unknown_words_and_codes_left_alone(self):
         for text in ["Affectees", "SFEHRP", "PK-SPHF-21-NC-NCB", "PKR 400,000", "procurement.officer@sphf.gos.pk",

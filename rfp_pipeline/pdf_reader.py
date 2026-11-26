@@ -109,7 +109,7 @@ def _watermarks(doc: pymupdf.Document) -> set[int]:
     return {xref for xref, n in counts.items() if n >= needed}
 
 
-def read_pdf(path: str | Path, ocr: bool = True) -> tuple[dict, list[Page]]:
+def read_pdf(path: str | Path, ocr: bool = True, progress=None) -> tuple[dict, list[Page]]:
     """Returns document metadata and every page with its positioned lines (headers/footers still included).
     With ocr=True, scanned pages are read by OCR and large images on mixed pages are read too (cached)."""
     path = Path(path)
@@ -128,7 +128,7 @@ def read_pdf(path: str | Path, ocr: bool = True) -> tuple[dict, list[Page]]:
     to_read = [p for p in pages if p.kind in ("scanned", "mixed")] if ocr else []
     if to_read:
         from . import ocr as ocr_mod
-        progress = ocr_mod.Progress(len(to_read))
+        tracker = ocr_mod.Progress(len(to_read), progress or ocr_mod.print_progress)
         for p in to_read:
             cached = p.kind == "scanned" and ocr_mod.is_cached(sha256, p.number)
             if p.kind == "scanned":
@@ -136,7 +136,7 @@ def read_pdf(path: str | Path, ocr: bool = True) -> tuple[dict, list[Page]]:
             else:
                 found = ocr_mod.ocr_images(doc[p.number - 1], p.number, sha256, p.lines, watermarks)
             p.lines = p.lines + _rows_to_lines(found, ocr=True)
-            progress.step(p.number, cached)
+            tracker.step(p.number, cached)
 
     ocr_lines = [l for p in pages for l in p.lines if l.source == "ocr"]
     meta = {

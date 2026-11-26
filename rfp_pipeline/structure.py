@@ -12,6 +12,23 @@ from collections import Counter
 from .models import Line, Page, Paragraph, Section
 
 TOC_TITLE = re.compile(r"^(table of )?contents$", re.I)
+# Standard section names of Pakistani / World Bank style bidding documents (plan.md Appendix A). Used to find
+# headings when there is no table of contents — font size is unreliable on scanned pages.
+KNOWN_HEADING = re.compile(
+    r"^(?:part\s*\w+\s*[-–:.]?\s*)?(?:section\s*[ivxl\d]+\s*[-–:.]?\s*)?"
+    r"(instructions to bidders|instructions to consultants|bid data sheet|bidding data sheet|data sheet|"
+    r"general conditions of contract|special conditions of contract|schedule of requirements|"
+    r"technical specifications?|terms of reference|scope of (?:work|services)|evaluation criteria|"
+    r"qualification criteria|eligibility criteria|bidding forms|sample forms|contract forms?|price schedule|"
+    r"invitation for bids|eligible countries|"
+    r"(?:annex(?:ure)?|appendix|schedule)\s*[-–]?\s*(?:[ivx]{1,4}|\d{1,2}|[a-z])\b(?:[\s:–-]+[A-Z][^.]{0,70})?)\.?$",
+    re.I)
+SECTION_PREFIX = re.compile(r"^(?:part|section)\b", re.I)
+# Standard text that is the same in every tender of a template. Still read, but its facts rank below the
+# tender-specific data sheet, and its generic "may be rejected" clauses are kept out of the summary.
+BOILERPLATE = ("instructions to bidders", "instructions to consultants", "general conditions of contract",
+               "contract form", "integrity pact", "performance guarantee form", "bid securing declaration",
+               "bid security form", "bank guarantee")
 GLUED_NUMBER = re.compile(r"^(.*?[A-Za-z)\]:])\s*(\d{1,4})$")
 NUMBERED_START = re.compile(r"^(\d+(\.\d+)*\.?\s|[•●▪■◦\-–]\s|[A-Z]\.\s|\(\w{1,3}\)\s|BDS Clause Number|Number of GC Clause)")
 SENTENCE_END = re.compile(r"[.:;!?]$")
@@ -106,15 +123,47 @@ def detect_sections(pages: list[Page]) -> list[Section]:
                                         printed=entry["printed"], found_by="toc-page"))
                 previous_page = mapped
     else:
+        lines = [l for p in pages for l in p.lines]
+        ocr = sum(l.source == "ocr" for l in lines) > len(lines) / 2
+        last_name = None
         for page in pages:
-            for line in page.lines:
-                if line.size >= body * 1.45 and len(line.text) <= 120:
-                    sections.append(Section(title=line.text, level=1, page=page.number, y=line.y0,
-                                            printed=page.printed, found_by="heading"))
+            ordered = sorted(page.lines, key=lambda l: l.y0)
+            for i, line in enumerate(ordered):
+                text = re.sub(r"\s+", " ", line.text.strip())
+                known = KNOWN_HEADING.match(text) if len(text) <= 90 else None
+                big = (not ocr and line.size >= body * 1.45 and 3 <= len(text) <= 70 and text[0].isupper()
+                       and not text.endswith((".", ",", ";", ":")))
+                if not (known or big):
+                    continue
+                if known and not SECTION_PREFIX.match(text) and _wrapped(line, ordered[:i]):
+                    continue  # "...as specified in the" / "Bid Data Sheet." is the end of a sentence, not a heading
+                name = known.group(1).lower() if known else _norm(text)
+                if name == last_name:
+                    continue  # the same heading repeated at the top of the next page
+                last_name = name
+                sections.append(Section(title=text, level=1, page=page.number, y=line.y0,
+                                        printed=page.printed, found_by="heading"))
     sections.sort(key=lambda s: (s.page, s.y))
     for i, s in enumerate(sections):
         s.end_page = sections[i + 1].page if i + 1 < len(sections) else len(pages)
     return sections
+
+
+def _wrapped(line: Line, before: list[Line]) -> bool:
+    """True when the line directly continues the previous line's sentence (close below it, previous line not
+    finished with punctuation)."""
+    above = [l for l in before if l.y1 <= line.y0 + 2 and l.x1 > line.x0 - 20]
+    if not above:
+        return False
+    prev = max(above, key=lambda l: l.y1)
+    close = line.y0 - prev.y1 < 0.8 * (line.y1 - line.y0)
+    return close and not prev.text.rstrip().endswith((".", ":", ";", "?", "!"))
+
+
+def mark_boilerplate(sections: list[Section]) -> None:
+    for s in sections:
+        title = s.title.lower()
+        s.boilerplate = s.boilerplate or any(b in title for b in BOILERPLATE)
 
 
 def assign_sections(pages: list[Page], sections: list[Section]) -> None:

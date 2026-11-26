@@ -17,8 +17,7 @@ from ..structure import section_lines
 
 NAME = "EPADS_SBD"
 MARKERS = ("e-pak acquisition and disposal system", "epads")
-BOILERPLATE = ("instructions to bidders", "general conditions of contract", "contract form", "integrity pact",
-               "performance guarantee form", "bid securing declaration")
+PARSED_SECTIONS = ("data sheet", "eligibility", "evaluation criteria", "required services")
 
 ELIGIBILITY_CATEGORIES = ("SECURITY", "ELIG_FIN", "ELIG_STAFF", "ELIG_TECH", "ELIG_CERT", "ELIG_STRUCT",
                           "ELIG_LEGAL")
@@ -42,11 +41,6 @@ def detect(cleanup: dict, pages: list[Page]) -> bool:
         return True
     clauses = sum(1 for p in pages for l in p.lines if l.text.startswith("BDS Clause Number"))
     return clauses >= 5
-
-
-def mark_boilerplate(sections: list[Section]) -> None:
-    for s in sections:
-        s.boilerplate = any(b in s.title.lower() for b in BOILERPLATE)
 
 
 class Extractor:

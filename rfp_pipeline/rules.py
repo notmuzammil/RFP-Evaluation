@@ -10,6 +10,7 @@ Keyword lists are plain data so they can grow with every new tender (plan.md App
 from __future__ import annotations
 
 import re
+from functools import partial
 
 from .models import Paragraph, SourceRef
 from .normalize import (WORD_NUMBERS, format_pkr, parse_datetimes, parse_durations, parse_money, parse_percent,
@@ -59,8 +60,10 @@ def _src(p: Paragraph, text: str) -> SourceRef:
     return SourceRef(pdf_page=p.page, printed_page=p.printed, section=p.section, text=text, ocr_conf=p.ocr_conf)
 
 
-def _fact(key, category, value, display, source) -> dict:
-    return {"key": key, "category": category, "value": value, "display": display, "source": source}
+def make_fact(key, category, value, display, source, standard: bool = False) -> dict:
+    """standard=True: stated in standard text (e.g. Instructions to Bidders) that the data sheet overrides."""
+    return {"key": key, "category": category, "value": value, "display": display, "source": source,
+            "standard": standard}
 
 
 def _number(digits: str | None, word: str | None) -> int | None:
@@ -72,6 +75,7 @@ def _number(digits: str | None, word: str | None) -> int | None:
 def extract_facts(paragraphs: list[Paragraph]) -> list[dict]:
     facts = []
     for p in paragraphs:
+        _fact = partial(make_fact, standard=p.boilerplate)   # every fact from p records whether it is standard text
         for sent in sentences(p.text):
             s = search_text(sent)
             src = _src(p, sent)
@@ -100,8 +104,10 @@ def extract_facts(paragraphs: list[Paragraph]) -> list[dict]:
                     facts.append(_fact("bid_security_amount", "SECURITY", "not applicable",
                                        "Not applicable / Bid Securing Declaration", src))
 
+            # the validity period itself — not periods counted from it ("30 days after the expiry of bid
+            # validity", "valid for 28 days beyond ...") and not the validity of a security or guarantee
             if (not p.boilerplate and re.search(r"\b(bids?|proposals?)\b", s) and "valid" in s
-                    and "security" not in s and "example" not in s):
+                    and not re.search(r"security|guarantee|example|\bafter\b|beyond", s)):
                 days = [d for d in parse_durations(sent) if d["unit"] == "day"]
                 if days:
                     facts.append(_fact("bid_validity_days", "BID_RULES", days[0]["value"],

@@ -10,6 +10,7 @@ that is used for rule matching only.
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import datetime
 
 UNITS = {
@@ -77,9 +78,24 @@ def _split_glued(word: str) -> str:
     return " ".join(out)
 
 
+def fix_ocr_digits(text: str) -> str:
+    """OCR reads 0 as O and 1 as l/I inside numbers: "(O2)" -> "(02)", "1O0" -> "100". Only touches tokens that
+    already contain a digit, so words are never changed."""
+    def fix(m: re.Match) -> str:
+        token = m.group(0)
+        if not re.search(r"\d", token):
+            return token
+        return token.translate(str.maketrans({"O": "0", "o": "0", "l": "1", "I": "1"}))
+    return re.sub(r"(?<![A-Za-z])\(?[0-9OolI]{2,}\)?(?![A-Za-z])", fix, text)
+
+
 def repair_spaces(text: str) -> str:
-    """Restores spaces that OCR dropped: at lower->Upper boundaries ("ofSindhFlood") and inside run-together words."""
-    text = re.sub(r"(?<=[a-z])(?=[A-Z][a-z])", " ", clean_text(text))
+    """Restores spaces that OCR dropped: at lower->Upper boundaries ("ofSindhFlood") and inside run-together words.
+    Also fixes letters misread inside numbers."""
+    # RapidOCR's model also reads Chinese and sometimes returns full-width punctuation ("b？The", "（"): NFKC maps
+    # those to plain ASCII
+    text = unicodedata.normalize("NFKC", text)
+    text = re.sub(r"(?<=[a-z])(?=[A-Z][a-z])", " ", fix_ocr_digits(clean_text(text)))
     tokens = []
     for token in text.split(" "):
         m = _TOKEN.match(token)
@@ -160,6 +176,8 @@ _DATE = re.compile(
 _MONTHS = r"(January|February|March|April|May|June|July|August|September|October|November|December)"
 _TIME = r"(?:\s*,?\s*(?:at\s+)?(\d{1,2}):(\d{2})\s*(AM|PM))?"
 _DATE_DAY_FIRST = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+" + _MONTHS + r",?\s+(\d{4})" + _TIME, re.I)
+_DATE_TIME_FIRST = re.compile(r"\b(\d{1,2}):(\d{2})\s*(AM|PM)\s*(?:on\s+)?(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+"
+                              + _MONTHS + r",?\s+(\d{4})", re.I)
 
 
 def _iso(month: str, day: str, year: str, hh: str | None, mm: str | None, ampm: str | None) -> str | None:
@@ -180,7 +198,14 @@ def parse_datetimes(text: str) -> list[dict]:
     for m in _DATE.finditer(text):
         month, day, year, hh, mm, ampm = m.groups()
         found.append((m.start(), _iso(month, day, year, hh, mm, ampm), m.group(0)))
+    taken = []
+    for m in _DATE_TIME_FIRST.finditer(text):   # "03:00 pm on 16th October 2026"
+        hh, mm, ampm, day, month, year = m.groups()
+        found.append((m.start(), _iso(month, day, year, hh, mm, ampm), m.group(0)))
+        taken.append((m.start(), m.end()))
     for m in _DATE_DAY_FIRST.finditer(text):
+        if any(s <= m.start() < e for s, e in taken):
+            continue
         day, month, year, hh, mm, ampm = m.groups()
         found.append((m.start(), _iso(month, day, year, hh, mm, ampm), m.group(0)))
     return [{"iso": iso, "raw": raw.strip()} for _, iso, raw in sorted(found) if iso]

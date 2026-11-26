@@ -1,0 +1,167 @@
+"""FastAPI backend: upload an RFP, follow its processing, read the findings, answer the questions, get a verdict.
+
+Run:  python -m app            (http://127.0.0.1:8000)
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+
+from rfp_pipeline.report import render
+
+from . import service
+from .jobs import Jobs
+from .store import Store
+
+MAX_UPLOAD_MB = 150
+STATIC = Path(__file__).parent / "static"
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+def create_app(data_dir: str | None = None) -> FastAPI:
+    store = Store(data_dir)
+    jobs = Jobs(store)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        resumed = jobs.resume_unfinished()
+        if resumed:
+            logging.getLogger("rfp").info("Resumed %d unfinished job(s)", resumed)
+        yield
+        jobs.shutdown()
+
+    app = FastAPI(title="RFP Evaluation Pipeline", lifespan=lifespan)
+    app.state.store, app.state.jobs = store, jobs
+
+    def rfp_or_404(rfp_id: str) -> dict:
+        rfp = store.get_rfp(rfp_id)
+        if rfp is None:
+            raise HTTPException(404, "RFP not found")
+        return rfp
+
+    def ready_or_409(rfp_id: str) -> dict:
+        rfp = rfp_or_404(rfp_id)
+        if rfp["status"] != "ready":
+            raise HTTPException(409, f"RFP is not ready yet (status: {rfp['status']})")
+        return rfp
+
+    def summary(rfp: dict) -> dict:
+        out = dict(rfp)
+        result = store.load_json(rfp["id"], "result.json") if rfp["status"] == "ready" else None
+        if result:
+            facts = {f["data"]["key"]: f for f in result["findings"] if "key" in f["data"]}
+            out["title"] = facts.get("subject", {}).get("summary")
+            out["reference"] = facts.get("contract_id", {}).get("data", {}).get("value")
+            out["deadline"] = facts.get("submission_deadline", {}).get("data", {}).get("value")
+            out["profile"] = result["profile"]
+            out["page_count"] = result["document"]["page_count"]
+            out["conflicts"] = sum(1 for f in result["findings"] if any(fl.startswith("conflict") for fl in f["flags"]))
+        return out
+
+    # ---- RFPs ----------------------------------------------------------------------------------------------
+    @app.post("/api/rfps", status_code=201)
+    async def upload(file: UploadFile = File(...), ocr: bool = Form(True)):
+        data = await file.read()
+        if len(data) > MAX_UPLOAD_MB * 1024 * 1024:
+            raise HTTPException(413, f"File is larger than {MAX_UPLOAD_MB} MB")
+        if not data.startswith(b"%PDF"):
+            raise HTTPException(415, "Only PDF files are accepted")
+        sha = hashlib.sha256(data).hexdigest()
+        name = Path(file.filename or "rfp.pdf").name
+        rfp_id = store.create_rfp(name, sha, ocr)
+        (store.folder(rfp_id) / "original.pdf").write_bytes(data)
+        jobs.submit(rfp_id)
+        return summary(store.get_rfp(rfp_id))
+
+    @app.get("/api/rfps")
+    def list_rfps():
+        return [summary(r) for r in store.list_rfps()]
+
+    @app.get("/api/rfps/{rfp_id}")
+    def get_rfp(rfp_id: str):
+        return summary(rfp_or_404(rfp_id))
+
+    @app.delete("/api/rfps/{rfp_id}", status_code=204)
+    def delete_rfp(rfp_id: str):
+        rfp = rfp_or_404(rfp_id)
+        if rfp["status"] == "processing":
+            raise HTTPException(409, "Wait until processing has finished")
+        store.delete_rfp(rfp_id)
+
+    @app.post("/api/rfps/{rfp_id}/retry", status_code=202)
+    def retry(rfp_id: str):
+        rfp = rfp_or_404(rfp_id)
+        if rfp["status"] != "failed":
+            raise HTTPException(409, "Only failed RFPs can be retried")
+        store.update_rfp(rfp_id, status="queued", stage="Waiting to start", error=None)
+        jobs.submit(rfp_id)
+        return summary(store.get_rfp(rfp_id))
+
+    @app.get("/api/rfps/{rfp_id}/result")
+    def result(rfp_id: str):
+        ready_or_409(rfp_id)
+        return store.load_json(rfp_id, "result.json")
+
+    @app.get("/api/rfps/{rfp_id}/report", response_class=PlainTextResponse)
+    def report(rfp_id: str):
+        ready_or_409(rfp_id)
+        return PlainTextResponse(render(store.load_json(rfp_id, "result.json")), media_type="text/markdown")
+
+    @app.get("/api/rfps/{rfp_id}/pdf")
+    def pdf(rfp_id: str):
+        rfp = rfp_or_404(rfp_id)
+        return FileResponse(store.folder(rfp_id) / "original.pdf", media_type="application/pdf",
+                            content_disposition_type="inline", filename=rfp["filename"])
+
+    # ---- questions & answers ----------------------------------------------------------------------------------
+    @app.get("/api/rfps/{rfp_id}/questions")
+    def questions(rfp_id: str):
+        ready_or_409(rfp_id)
+        return service.questions_view(store, rfp_id)
+
+    @app.put("/api/rfps/{rfp_id}/answers/{qid}")
+    def answer(rfp_id: str, qid: str, body: dict):
+        ready_or_409(rfp_id)
+        try:
+            return service.save_answer(store, rfp_id, qid, body)
+        except KeyError:
+            raise HTTPException(404, "Question not found") from None
+        except service.AnswerError as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    @app.get("/api/rfps/{rfp_id}/answers/{qid}/history")
+    def history(rfp_id: str, qid: str):
+        rfp_or_404(rfp_id)
+        return store.answer_history(rfp_id, qid)
+
+    @app.post("/api/rfps/{rfp_id}/profile")
+    def to_profile(rfp_id: str):
+        ready_or_409(rfp_id)
+        return {"saved": service.save_to_profile(store, rfp_id)}
+
+    # ---- company profile ------------------------------------------------------------------------------------
+    @app.get("/api/profile")
+    def get_profile():
+        return store.profile()
+
+    @app.delete("/api/profile/{key:path}", status_code=204)
+    def delete_profile(key: str):
+        store.delete_profile(key)
+
+    # ---- web page -------------------------------------------------------------------------------------------
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get("/", include_in_schema=False)
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    return app
+
+
+app = create_app()

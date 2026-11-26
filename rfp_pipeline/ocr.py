@@ -21,7 +21,8 @@ from .models import Line
 from .normalize import repair_spaces
 
 DPI = 150                 # measured on SPHF p.1: 200 dpi found 50 vs 48 boxes, slightly slower; 150 is enough
-MIN_IMAGE_SHARE = 0.05    # images smaller than this share of the page are not read on mixed pages
+RETRY_DPI = 200           # second reading of pages where a line seems to be missing
+MIN_IMAGE_SHARE = 0.05   # images smaller than this share of the page are not read on mixed pages
 ENGINE = "rapidocr-onnxruntime"
 _engine = None
 
@@ -37,19 +38,19 @@ def _get_engine():
     return _engine
 
 
-def _cache_file(sha256: str, page: int, clip: pymupdf.Rect | None) -> Path:
+def _cache_file(sha256: str, page: int, clip: pymupdf.Rect | None, dpi: int = DPI) -> Path:
     root = Path(os.environ.get("RFP_CACHE_DIR", ".cache")) / "ocr" / sha256[:16]
     where = "page" if clip is None else "clip-" + "-".join(str(round(v)) for v in clip)
-    return root / f"{page:04d}-{where}-{DPI}dpi.json"
+    return root / f"{page:04d}-{where}-{dpi}dpi.json"
 
 
-def _raw_ocr(page: pymupdf.Page, clip: pymupdf.Rect | None) -> list[dict]:
+def _raw_ocr(page: pymupdf.Page, clip: pymupdf.Rect | None, dpi: int = DPI) -> list[dict]:
     import numpy as np
 
-    pix = page.get_pixmap(dpi=DPI, clip=clip, colorspace=pymupdf.csRGB)
+    pix = page.get_pixmap(dpi=dpi, clip=clip, colorspace=pymupdf.csRGB)
     image = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
     result, _ = _get_engine()(image)
-    scale = 72 / DPI
+    scale = 72 / dpi
     ox, oy = (clip.x0, clip.y0) if clip is not None else (0.0, 0.0)
     boxes = []
     for points, text, score in result or []:
@@ -59,14 +60,40 @@ def _raw_ocr(page: pymupdf.Page, clip: pymupdf.Rect | None) -> list[dict]:
     return boxes
 
 
-def ocr_boxes(page: pymupdf.Page, number: int, sha256: str, clip: pymupdf.Rect | None = None) -> list[dict]:
-    cache = _cache_file(sha256, number, clip)
+def ocr_boxes(page: pymupdf.Page, number: int, sha256: str, clip: pymupdf.Rect | None = None,
+              dpi: int = DPI) -> list[dict]:
+    cache = _cache_file(sha256, number, clip, dpi)
     if cache.is_file():
         return json.loads(cache.read_text(encoding="utf-8"))["boxes"]
-    boxes = _raw_ocr(page, clip)
+    boxes = _raw_ocr(page, clip, dpi)
     cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps({"engine": ENGINE, "dpi": DPI, "boxes": boxes}), encoding="utf-8")
+    cache.write_text(json.dumps({"engine": ENGINE, "dpi": dpi, "boxes": boxes}), encoding="utf-8")
     return boxes
+
+
+def missing_line_suspected(boxes: list[dict]) -> bool:
+    """A line the detector skipped leaves a trace: an unusually large gap above a line that starts in lowercase,
+    i.e. mid-sentence ("authorities." ... gap ... "providing these types of services")."""
+    rows = sorted(boxes, key=lambda b: b["y0"])
+    pitches = sorted(b["y0"] - a["y0"] for a, b in zip(rows, rows[1:]) if 2 < b["y0"] - a["y0"] < 60)
+    if len(pitches) < 5:
+        return False
+    pitch = pitches[len(pitches) // 2]
+    for a, b in zip(rows, rows[1:]):
+        overlap = min(a["x1"], b["x1"]) - max(a["x0"], b["x0"]) > 0
+        if overlap and b["y0"] - a["y0"] > 2.2 * pitch and b["text"][:1].islower():
+            return True
+    return False
+
+
+def _union(first: list[dict], second: list[dict]) -> list[dict]:
+    """Adds boxes from a second reading whose centre is not already covered by the first reading."""
+    added = []
+    for b in second:
+        cx, cy = (b["x0"] + b["x1"]) / 2, (b["y0"] + b["y1"]) / 2
+        if not any(a["x0"] - 2 <= cx <= a["x1"] + 2 and a["y0"] - 2 <= cy <= a["y1"] + 2 for a in first):
+            added.append(b)
+    return first + added
 
 
 def boxes_to_lines(boxes: list[dict], number: int) -> list[Line]:
@@ -82,7 +109,12 @@ def boxes_to_lines(boxes: list[dict], number: int) -> list[Line]:
 
 
 def ocr_page(page: pymupdf.Page, number: int, sha256: str) -> list[Line]:
-    return boxes_to_lines(ocr_boxes(page, number, sha256), number)
+    """Reads a whole page; pages where a skipped line is suspected are read again at RETRY_DPI and the missing
+    lines added (measured: a line missed at 150 dpi on a Sindh bidding document was found at 200 dpi)."""
+    boxes = ocr_boxes(page, number, sha256)
+    if missing_line_suspected(boxes):
+        boxes = _union(boxes, ocr_boxes(page, number, sha256, dpi=RETRY_DPI))
+    return boxes_to_lines(boxes, number)
 
 
 def ocr_images(page: pymupdf.Page, number: int, sha256: str, existing: list[Line],
@@ -103,19 +135,26 @@ def ocr_images(page: pymupdf.Page, number: int, sha256: str, existing: list[Line
     return found
 
 
-class Progress:
-    """One line per page on stderr, so a long OCR run shows it is alive."""
+def print_progress(stage: str, done: int, total: int, note: str = "") -> None:
+    """Default progress reporter (command line): one line per step on stderr."""
+    print(f"  {stage} {done}/{total} {note}".rstrip(), file=sys.stderr, flush=True)
 
-    def __init__(self, total: int):
-        self.total, self.done, self.start = total, 0, time.perf_counter()
+
+class Progress:
+    """Reports OCR progress per page through a callback (stage, done, total, note)."""
+
+    def __init__(self, total: int, report=print_progress):
+        self.total, self.done, self.start, self.report = total, 0, time.perf_counter(), report
+        self.fresh = 0   # pages actually OCR'd (not from cache), for the time estimate
 
     def step(self, number: int, cached: bool) -> None:
         self.done += 1
+        note = "(cached)" if cached else ""
         if not cached:
-            elapsed = time.perf_counter() - self.start
-            left = elapsed / self.done * (self.total - self.done)
-            print(f"  OCR page {number} ({self.done}/{self.total}), ~{left / 60:.0f} min left",
-                  file=sys.stderr, flush=True)
+            self.fresh += 1
+            per_page = (time.perf_counter() - self.start) / self.fresh
+            note = f"~{per_page * (self.total - self.done) / 60:.0f} min left"
+        self.report("OCR page", self.done, self.total, note)
 
 
 def is_cached(sha256: str, number: int) -> bool:

@@ -51,6 +51,48 @@ class OcrRowTest(unittest.TestCase):
         self.assertEqual(len(lines), 2)
 
 
+class MissingLineTest(unittest.TestCase):
+    def box(self, y, text, x0=100):
+        return {"x0": x0, "y0": y, "x1": 400, "y1": y + 12, "text": text, "conf": 0.95}
+
+    def test_gap_before_lowercase_line_is_suspicious(self):
+        from rfp_pipeline.ocr import missing_line_suspected
+        rows = [self.box(100 + 25 * i, f"Line {i} of normal text.") for i in range(6)]
+        normal = rows + [self.box(250, "The next sentence starts here.")]
+        self.assertFalse(missing_line_suspected(normal))
+        skipped = rows + [self.box(300, "providing these types of services.")]   # a line is missing at y=250
+        self.assertTrue(missing_line_suspected(skipped))
+
+    def test_second_reading_only_adds_what_is_missing(self):
+        from rfp_pipeline.ocr import _union
+        first = [self.box(100, "a) first"), self.box(150, "providing")]
+        second = [self.box(100, "a) first"), self.box(125, "b) The firm must"), self.box(150, "providing")]
+        self.assertEqual([b["text"] for b in _union(first, second)], ["a) first", "providing", "b) The firm must"])
+
+
+class BdsTableTest(unittest.TestCase):
+    def test_rows_and_qualification_items(self):
+        from rfp_pipeline.profiles.bds_table import Extractor
+        page = Page(number=1, width=612, height=792, kind="scanned")
+        rows = [("ITB 13.3 (d)", 96, 96), ("Qualification requirements:", 207, 96),
+                ("a) The firm must be registered with FBR.", 223, 110),
+                ("b？The firm must have at least two (02) years of experience.", 224, 125),
+                ("The firm must have completed at least one (01) similar contract.", 242, 140),
+                ("ITB 15.1", 96, 159), ("Amount of bid security: PKR 400,000", 207, 157),
+                ("ITB 16.1", 96, 175), ("Bid validity period: 45 days", 207, 174)]
+        from rfp_pipeline.normalize import repair_spaces
+        # label boxes end around x=160 (as measured on SPHF p.44); values start at x=207
+        page.lines = [Line(page=1, x0=x, y0=y, x1=x + 60 if x < 200 else 560, y1=y + 12, text=repair_spaces(t),
+                           size=12, bold=False, source="ocr", conf=0.97) for t, x, y in rows]
+        ex = Extractor([page], [])
+        ex.run()
+        items = [f for f in ex.findings if "label" in f["data"]]
+        self.assertEqual([f["data"]["label"] for f in items], ["a", "b", "c"])
+        facts = {f["key"]: f["value"] for f in ex.facts}
+        self.assertEqual(facts["bid_security_amount"], 400000)
+        self.assertEqual(facts["bid_validity_days"], 45)
+
+
 class HeaderFooterTest(unittest.TestCase):
     def make_pages(self, n=6):
         pages = []
@@ -71,6 +113,15 @@ class HeaderFooterTest(unittest.TestCase):
         self.assertTrue(all(len(p.lines) == 1 for p in pages))
         self.assertEqual([p.printed for p in pages], [11, 12, 13, 14, 15, 16])
         self.assertEqual(summary["printed_page_offset"], -10)
+
+    def test_restarting_numbering_falls_back_to_pdf_pages(self):
+        pages = self.make_pages(10)
+        for i, p in enumerate(pages[5:]):   # second part restarts at page 1
+            p.lines[2].text = f"Page {i + 1} of 101"
+        summary = strip_headers_footers(pages)
+        self.assertTrue(all(p.printed is None for p in pages))
+        self.assertIsNone(summary["printed_page_offset"])
+        self.assertTrue(summary["printed_numbering"].startswith("inconsistent"))
 
     def test_body_text_in_band_but_not_repeating_is_kept(self):
         pages = self.make_pages()
