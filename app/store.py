@@ -44,6 +44,7 @@ class Store:
         (self.dir / "rfps").mkdir(parents=True, exist_ok=True)
         self.db_path = self.dir / "app.db"
         self._lock = threading.Lock()
+        self._json_cache: dict[Path, tuple[int, str]] = {}
         with self._conn() as c:
             c.executescript(SCHEMA)
             c.execute("PRAGMA journal_mode=WAL")
@@ -108,8 +109,18 @@ class Store:
         tmp.replace(path)
 
     def load_json(self, rfp_id: str, name: str):
+        """Parsed file, cached until the file changes (the tender list reads every tender's files on each refresh).
+        Returns a fresh copy, so callers may change it freely."""
         path = self.folder(rfp_id) / name
-        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+        try:
+            stamp = path.stat().st_mtime_ns
+        except OSError:
+            return None
+        cached = self._json_cache.get(path)
+        if cached is None or cached[0] != stamp:
+            cached = (stamp, path.read_text(encoding="utf-8"))
+            self._json_cache[path] = cached
+        return json.loads(cached[1])
 
     # ---- answers -------------------------------------------------------------------------------------------
     def answers(self, rfp_id: str) -> dict[str, dict]:

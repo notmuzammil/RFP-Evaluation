@@ -1,4 +1,5 @@
 """FastAPI backend: upload an RFP, follow its processing, read the findings, answer the questions, get a verdict.
+It also serves the React frontend built into frontend/dist (cd frontend && npm install && npm run build).
 
 Run:  python -m app            (http://127.0.0.1:8000)
 """
@@ -10,8 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 
 from rfp_pipeline.report import render
 
@@ -20,7 +20,13 @@ from .jobs import Jobs
 from .store import Store
 
 MAX_UPLOAD_MB = 150
-STATIC = Path(__file__).parent / "static"
+FRONTEND_DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+NOT_BUILT = """<!doctype html><html><head><meta charset="utf-8"><title>RFP Evaluation</title></head>
+<body style="font-family:system-ui;max-width:640px;margin:60px auto;line-height:1.5">
+<h1>RFP Evaluation</h1><p>The web page has not been built yet. In the project folder run:</p>
+<pre>cd frontend
+npm install
+npm run build</pre><p>then reload this page. The API is running at <code>/api</code>.</p></body></html>"""
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 
@@ -62,6 +68,8 @@ def create_app(data_dir: str | None = None) -> FastAPI:
             out["profile"] = result["profile"]
             out["page_count"] = result["document"]["page_count"]
             out["conflicts"] = sum(1 for f in result["findings"] if any(fl.startswith("conflict") for fl in f["flags"]))
+            ev = service.questions_view(store, rfp["id"])["evaluation"]
+            out.update(verdict=ev["verdict"], answered=ev["answered"], total_questions=ev["total_questions"])
         return out
 
     # ---- RFPs ----------------------------------------------------------------------------------------------
@@ -154,21 +162,22 @@ def create_app(data_dir: str | None = None) -> FastAPI:
     def delete_profile(key: str):
         store.delete_profile(key)
 
-    # ---- web page -------------------------------------------------------------------------------------------
-    @app.middleware("http")
-    async def revalidate_page_files(request, call_next):
-        """Browsers must check for a newer page/script on every load (unchanged files answer 304, so it is cheap);
-        otherwise an update keeps running old JavaScript until the cache expires."""
-        response = await call_next(request)
-        if request.url.path == "/" or request.url.path.startswith("/static/"):
-            response.headers["Cache-Control"] = "no-cache"
-        return response
-
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
-
-    @app.get("/", include_in_schema=False)
-    def index():
-        return FileResponse(STATIC / "index.html")
+    # ---- web page (React build in frontend/dist) ----------------------------------------------------------------
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def frontend(full_path: str):
+        """Files of the built frontend; any other path gets index.html (the page does its own routing).
+        Vite names assets by content hash, so they can be cached for good; index.html must be rechecked on every
+        load, or an update keeps running the old script."""
+        if full_path.startswith("api/"):
+            raise HTTPException(404, "Not found")
+        index = FRONTEND_DIST / "index.html"
+        if not index.is_file():
+            return HTMLResponse(NOT_BUILT)
+        target = (FRONTEND_DIST / full_path).resolve()
+        if full_path and target.is_file() and target.is_relative_to(FRONTEND_DIST):
+            cache = "public, max-age=31536000, immutable" if full_path.startswith("assets/") else "no-cache"
+            return FileResponse(target, headers={"Cache-Control": cache})
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
     return app
 

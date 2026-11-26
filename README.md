@@ -8,24 +8,30 @@ eligibility verdict and estimated technical score from the answers. Design: [pla
 ## Start the app
 
     pip install -r requirements.txt
+    cd frontend && npm install && npm run build && cd ..     # once, and again after changing the frontend
     python -m app
 
 Open **http://127.0.0.1:8000** (only reachable from this PC). Data is kept in `data/` (uploads, answers, company
 profile); OCR results are cached in `.cache/`.
 
+The web page is a React + Vite app in `frontend/` with the same Sapphire Consulting Services theme and layout as the
+Resume Shortlister; FastAPI serves its build (`frontend/dist`). While changing the frontend, run `python -m app` and
+`cd frontend && npm run dev` together and open http://localhost:5173 (it forwards `/api` to the backend).
+
 ## Manual test, step by step
 
-1. **Upload** a tender PDF on the first page. Keep "Read scanned pages with OCR" ticked for scanned files.
+1. **Upload** a tender PDF on the Tenders page. Keep "Read scanned pages (OCR)" on for scanned files.
    - Digital PDF (e.g. EPADS): ready in a few seconds.
    - Scanned PDF: ~8–10 s per page the first time (an 80-page scan ≈ 13 min); progress is shown and the page
      refreshes itself. Uploading the same file again is instant (cache).
-2. **Questions tab** — answer them; the verdict bar at the top updates with every answer.
+2. **Questions** — answer them; the verdict tiles and the verdict chip in the tab bar update with every answer.
    - Numbers are typed as plain numbers (`150000000` or `150,000,000`); the PKR value is shown under the box.
-   - Yellow boxes are warnings: unclear RFP wording, contradictions, low OCR confidence. Check those first.
-   - "Open page" opens the PDF at the quoted page.
-3. **Findings tab** — everything extracted, with page links; "Needs a human decision" lists conflicts.
+   - Amber boxes are warnings: unclear RFP wording, contradictions, low OCR confidence. The "Gaps & warnings" tile
+     shows only those.
+   - "Open page" shows the RFP at the quoted page in a side panel (Esc closes it).
+3. **Findings** — everything extracted, with page links; "Needs a human decision" lists conflicts.
 4. **Report & files** — download the Markdown report or all data as JSON; see how the document was read.
-5. **Save answers to company profile** — the next tender then offers these answers as suggestions.
+5. **Save answers to profile** — the next tender then offers these answers as suggestions ("Use this answer").
 
 What to look at while testing: are any eligibility criteria missing? any numbers wrong? any question unclear?
 Every finding cites its page, so it can be checked against the PDF quickly.
@@ -68,5 +74,6 @@ The CDNS and SPHF tests use the real tenders and are skipped when the files are 
 | `rfp_pipeline/questions.py` | 10–13 | Questions (values per FY, counts, yes/no), one question for knock-out + marks |
 | `rfp_pipeline/llm.py` | 7, 12–13 | Optional AI rewording and ambiguity check, with validation |
 | `rfp_pipeline/evaluate.py` | 16 | Status per answer, verdict, score range, gaps |
-| `app/` | 14–17 | FastAPI backend, SQLite storage with answer history, company profile, web page |
+| `app/` | 14–17 | FastAPI backend, SQLite storage with answer history, company profile; serves the frontend build |
+| `frontend/` | 15 | React + Vite web page (Sapphire theme, as the Resume Shortlister) |
 | `colab/` | §2.2 | Colab model worker with API key |

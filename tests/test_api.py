@@ -65,7 +65,15 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(done["status"], "ready", done.get("error"))
         q = self.client.get(f"/api/rfps/{done['id']}/questions").json()
         self.assertEqual(q["evaluation"]["verdict"], "eligible")   # nothing mandatory found in a 1-line PDF
-        self.assertIn("RFP Evaluation", self.client.get("/").text)
+        page = self.client.get("/")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("RFP Evaluation", page.text)                       # built app, or the "not built" help page
+        self.assertEqual(self.client.get("/tender/x/questions").status_code, 200)   # page routes fall back to it
+        self.assertEqual(self.client.get("/api/nope").status_code, 404)  # unknown API paths are not swallowed
+        self.assertNotIn("create_app", self.client.get("/%2e%2e/app/main.py").text)   # no files outside dist
+        listed = self.client.get("/api/rfps").json()[0]
+        self.assertEqual(listed["verdict"], "eligible")
+        self.assertEqual(listed["total_questions"], 0)
         self.assertEqual(self.client.get(f"/api/rfps/{done['id']}/pdf").headers["content-type"], "application/pdf")
         self.assertEqual(self.client.delete(f"/api/rfps/{done['id']}").status_code, 204)
         self.assertEqual(self.client.get(f"/api/rfps/{done['id']}").status_code, 404)
