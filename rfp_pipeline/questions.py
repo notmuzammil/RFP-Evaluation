@@ -51,6 +51,16 @@ def _count_threshold(s: str, nouns: str) -> int | None:
     return WORD_NUMBERS.get(m.group(1) or "")
 
 
+_PLACE = re.compile(r"\bin\s+((?:the\s+)?(?:Sindh|Punjab|Balochistan|Khyber Pakhtunkhwa|KPK|KP|Gilgit[- ]Baltistan|"
+                    r"Azad Jammu (?:and|&) Kashmir|AJK|Islamabad|Karachi|Lahore|Pakistan)(?:\s+Province)?)\b", re.I)
+
+
+def _place(text: str) -> str:
+    """' in Sindh Province' when the requirement limits it to a place, else ''."""
+    m = _PLACE.search(text)
+    return f" in {m.group(1)}" if m else ""
+
+
 def _years(s: str) -> int | None:
     years = [d["value"] for d in parse_durations(s) if d["unit"] == "year"]
     return min(years) if years else None
@@ -189,9 +199,10 @@ class QuestionBuilder:
         years = _years(s)
         if years and re.search(r"presence|operat|in business|established|experience|industry", s):
             field = " in the IT industry" if "it industry" in s else ""
+            place = _place(req)
             if "experience" in s and not field:
                 text = ("How many full years of experience does the company have in the kind of work described in "
-                        "this requirement, counted up to the bid deadline?")
+                        f"this requirement{place}, counted up to the bid deadline?")
                 key = "years_experience:" + ("ai" if ai else "general")
             else:
                 text = f"How many full years has the company been operating{field}, counted up to the bid deadline?"

@@ -10,8 +10,12 @@ const FILTERS = [
   { id: "documents", label: "Documents to prepare" },
 ];
 
+// warnings from the RFP, or an answered question that is not "met" (not met, partly, unsure, not applicable, unclear)
 export function needsAttention(q, result) {
-  return q.flags.length > 0 || ["not_met", "partial", "needs_review"].includes(result.status);
+  if (q.flags.length > 0) return true;
+  if (!q.answer) return false;
+  if (q.group === "documents" || !q.mandatory) return ["not_met", "partial", "needs_review"].includes(result.status);
+  return result.status !== "met";
 }
 
 function matches(filter, q, result) {

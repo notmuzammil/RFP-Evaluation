@@ -15,6 +15,28 @@ class FinancialYearTest(unittest.TestCase):
         self.assertEqual(last_financial_years(1, date(2026, 7, 1)), ["FY 2025-26"])
 
 
+class PlaceTest(unittest.TestCase):
+    def test_place_kept_in_question(self):
+        from rfp_pipeline.questions import _place
+        self.assertEqual(_place("two (02) years of experience in providing these services in Sindh Province."),
+                         " in Sindh Province")
+        self.assertEqual(_place("experience in AI-related projects"), "")
+        self.assertEqual(_place("experience in Sindhi language services"), "")
+
+
+class GapsTest(unittest.TestCase):
+    """Every answered mandatory question that keeps the verdict from 'eligible' is listed as a gap, with its reason."""
+    def q(self, qid, qtype="yes_no"):
+        return {"qid": qid, "type": qtype, "group": "eligibility", "mandatory": True, "rule": {"kind": "yes"},
+                "options": ["yes", "no", "unsure", "na"], "text": qid, "source": {"page": 1}, "flags": []}
+
+    def test_unsure_and_na_are_gaps_unanswered_is_not(self):
+        qs = [self.q("Q-01"), self.q("Q-02"), self.q("Q-03"), self.q("Q-04")]
+        ev = evaluate(qs, {"Q-01": {"option": "yes"}, "Q-02": {"option": "unsure"}, "Q-03": {"option": "na"}})
+        self.assertEqual(ev["verdict"], "needs_review")
+        self.assertEqual([g["qid"] for g in ev["gaps"]], ["Q-02", "Q-03"])
+
+
 @unittest.skipUnless(PDF.is_file(), f"CDNS RFP not found at {PDF}")
 class CdnsQuestionsTest(unittest.TestCase):
     @classmethod

@@ -237,7 +237,7 @@ function Kpis({ ev, result, questions, filter, onFilter }) {
           Gaps & warnings
         </span>
         <span className="kpi-value">{gaps}</span>
-        <span className="kpi-sub">not met, unclear, or flagged in the RFP</span>
+        <span className="kpi-sub">not met, unsure, N/A, or flagged in the RFP</span>
       </button>
       <button type="button" className={`kpi kpi-filter${filter === "unanswered" ? " selected" : ""}`} onClick={() => toggle("unanswered")} aria-pressed={filter === "unanswered"}>
         <span className="kpi-label">Unanswered</span>

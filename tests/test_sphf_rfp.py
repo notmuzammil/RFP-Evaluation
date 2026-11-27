@@ -14,8 +14,9 @@ PDF = Path(os.environ.get("RFP_SPHF_PDF", r"D:\Workspace\SPHF-AI-BiddingDoc(mube
 def _cached() -> bool:
     if not PDF.is_file():
         return False
+    from rfp_pipeline.ocr import cache_dir
     from rfp_pipeline.pdf_reader import file_hash
-    root = Path(os.environ.get("RFP_CACHE_DIR", ".cache")) / "ocr" / file_hash(PDF)[:16]
+    root = cache_dir() / "ocr" / file_hash(PDF)[:16]
     return len(list(root.glob("*-page-150dpi.json"))) >= 80
 
 

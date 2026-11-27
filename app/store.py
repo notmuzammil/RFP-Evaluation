@@ -38,9 +38,13 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+# the project folder, not the current folder: uploads and answers must be found wherever the app is started from
+DEFAULT_DATA = Path(__file__).resolve().parents[1] / "data"
+
+
 class Store:
     def __init__(self, data_dir: str | Path | None = None):
-        self.dir = Path(data_dir or os.environ.get("RFP_DATA_DIR", "data")).resolve()
+        self.dir = Path(data_dir or os.environ.get("RFP_DATA_DIR") or DEFAULT_DATA).resolve()
         (self.dir / "rfps").mkdir(parents=True, exist_ok=True)
         self.db_path = self.dir / "app.db"
         self._lock = threading.Lock()

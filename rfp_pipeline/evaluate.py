@@ -125,10 +125,14 @@ def evaluate(questions: list[dict], answers: dict[str, dict], method: dict | Non
             outlook = "likely_pass" if lo >= passing else "likely_fail" if hi < passing else "uncertain"
         score = {"min": round(lo, 1), "max": round(hi, 1), "total": total, "passing": passing, "outlook": outlook}
 
+    def answered_q(q):
+        return (answers.get(q["qid"]) or {}).get("option") not in (None, "")
+
+    # everything that keeps the verdict from "eligible", except questions nobody has answered yet
     gaps = [{"qid": q["qid"], "text": q["text"], "status": results[q["qid"]]["status"],
              "page": q["source"]["page"], "note": results[q["qid"]]["note"]}
-            for q in mandatory if results[q["qid"]]["status"] in ("not_met", "partial", "needs_review")]
+            for q in mandatory if results[q["qid"]]["status"] != "met" and answered_q(q)]
     docs_needed = [q["text"] for q in questions if q["group"] == "documents" and results[q["qid"]]["status"] != "met"]
-    answered = sum(1 for q in questions if (answers.get(q["qid"]) or {}).get("option") not in (None, ""))
+    answered = sum(1 for q in questions if answered_q(q))
     return {"verdict": verdict, "score": score, "gaps": gaps, "documents_to_prepare": docs_needed,
             "answered": answered, "total_questions": len(questions), "results": results}

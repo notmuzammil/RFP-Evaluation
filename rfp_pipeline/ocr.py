@@ -4,7 +4,7 @@
   overlaps the existing text layer is dropped.
 - OCR is slow on a CPU (measured ~8.5 s per text-heavy page on 8 cores; running pages in parallel does not help
   because the engine already uses every core), so results are cached per file hash + page + settings: a
-  document is read once, later runs take seconds. Cache folder: $RFP_CACHE_DIR or ./.cache
+  document is read once, later runs take seconds. Cache folder: $RFP_CACHE_DIR or <project>/.cache
 - OCR drops spaces ("Governmentof Sindh"); `repair_spaces` restores them. The raw OCR text stays in the cache.
 """
 from __future__ import annotations
@@ -38,8 +38,16 @@ def _get_engine():
     return _engine
 
 
+# the project folder, not the current folder: the cache must be found wherever the app is started from
+DEFAULT_CACHE = Path(__file__).resolve().parents[1] / ".cache"
+
+
+def cache_dir() -> Path:
+    return Path(os.environ.get("RFP_CACHE_DIR") or DEFAULT_CACHE)
+
+
 def _cache_file(sha256: str, page: int, clip: pymupdf.Rect | None, dpi: int = DPI) -> Path:
-    root = Path(os.environ.get("RFP_CACHE_DIR", ".cache")) / "ocr" / sha256[:16]
+    root = cache_dir() / "ocr" / sha256[:16]
     where = "page" if clip is None else "clip-" + "-".join(str(round(v)) for v in clip)
     return root / f"{page:04d}-{where}-{dpi}dpi.json"
 
