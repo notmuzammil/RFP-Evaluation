@@ -125,6 +125,33 @@ class ApiTest(unittest.TestCase):
         report = self.client.get(f"/api/rfps/{rid}/report")
         self.assertIn("CONFLICT", report.text)
 
+        # reviewer decision: eligibility 4 states no clear minimum number of similar projects
+        similar = next(q for t, q in qs.items() if t.startswith("How many similar projects"))
+        self.assertTrue(similar["decidable"])
+        self.assertFalse(staff["decidable"])          # the RFP states 16: nobody may change that
+        url = f"/api/rfps/{rid}/decisions/{similar['qid']}"
+        self.assertEqual(self.client.put(f"/api/rfps/{rid}/decisions/{staff['qid']}", json={"threshold": 3})
+                         .status_code, 422)
+        self.assertEqual(self.client.put(url, json={"threshold": "three"}).status_code, 422)
+        ev = self.client.put(f"/api/rfps/{rid}/answers/{similar['qid']}", json={"option": "value", "value": 2}).json()
+        self.assertEqual(ev["results"][similar["qid"]]["status"], "needs_review")   # unclear: no guess
+        view = self.client.put(url, json={"threshold": 3}).json()
+        q = next(x for x in view["questions"] if x["qid"] == similar["qid"])
+        self.assertEqual(q["rule"]["threshold"], 3)
+        self.assertEqual(q["decision"]["threshold"], 3)
+        self.assertFalse(any("not clear" in f for f in q["flags"]))   # the warning is answered by the decision
+        self.assertEqual(view["evaluation"]["results"][similar["qid"]]["status"], "not_met")   # 2 < 3
+        self.assertIn("set by a reviewer", view["evaluation"]["results"][similar["qid"]]["note"])
+        ev = self.client.put(f"/api/rfps/{rid}/answers/{similar['qid']}", json={"option": "value", "value": 4}).json()
+        self.assertEqual(ev["results"][similar["qid"]]["status"], "met")              # answers use the decision
+        view = self.client.put(url, json={"threshold": None}).json()                  # removing it: back to review
+        self.assertEqual(view["evaluation"]["results"][similar["qid"]]["status"], "needs_review")
+        logged = [h["answer"] for h in self.client.get(f"/api/rfps/{rid}/answers/{similar['qid']}/history").json()]
+        self.assertEqual([x["reviewer_decision"] for x in logged if "reviewer_decision" in x],
+                         [{"threshold": 3, "note": ""}, None])
+        self.client.post(f"/api/rfps/{rid}/profile")
+        self.assertFalse(any("decision" in k for k in self.client.get("/api/profile").json()))
+
 
 if __name__ == "__main__":
     unittest.main()

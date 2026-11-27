@@ -88,6 +88,8 @@ def evaluate_question(q: dict, answer: dict | None) -> dict:
     rule = q.get("rule")
     if rule and rule.get("threshold") is not None:
         out["status"] = "met" if value >= rule["threshold"] else "not_met"
+        if rule.get("set_by") == "reviewer":
+            out["note"] = f"minimum of {rule['threshold']:g} set by a reviewer (the RFP is unclear)"
     elif q["mandatory"]:
         out.update(status="needs_review", note="the RFP threshold is unclear — a reviewer must decide")
     else:

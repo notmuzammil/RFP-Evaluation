@@ -25,7 +25,7 @@ function matches(filter, q, result) {
   return true;
 }
 
-export default function QuestionsTab({ questions, evaluation, filter, onFilter, onAnswer, onOpenPdf }) {
+export default function QuestionsTab({ questions, evaluation, filter, onFilter, onAnswer, onDecide, onOpenPdf }) {
   const results = evaluation.results;
   const shown = questions.filter((q) => matches(filter, q, results[q.qid]));
 
@@ -69,7 +69,9 @@ export default function QuestionsTab({ questions, evaluation, filter, onFilter, 
                 ))}
               </div>
             ) : (
-              qs.map((q) => <QuestionCard key={q.qid} q={q} result={results[q.qid]} onAnswer={onAnswer} onOpenPdf={onOpenPdf} />)
+              qs.map((q) => (
+                <QuestionCard key={q.qid} q={q} result={results[q.qid]} onAnswer={onAnswer} onDecide={onDecide} onOpenPdf={onOpenPdf} />
+              ))
             )}
           </section>
         );
@@ -104,7 +106,7 @@ function describe(q, a) {
   return OPTION[a.option]?.label || a.option;
 }
 
-function QuestionCard({ q, result, onAnswer, onOpenPdf }) {
+function QuestionCard({ q, result, onAnswer, onDecide, onOpenPdf }) {
   const a = q.answer || {};
   const [comment, setComment] = useState(a.comment || "");
   const commit = (payload) => onAnswer(q, { ...payload, comment });
@@ -139,6 +141,7 @@ function QuestionCard({ q, result, onAnswer, onOpenPdf }) {
             <span>{f}</span>
           </div>
         ))}
+        {q.decidable && <DecisionBox q={q} onDecide={onDecide} />}
         {q.prefill && !q.answer && (
           <div className="q-prefill">
             <span>
@@ -204,6 +207,62 @@ function QuestionCard({ q, result, onAnswer, onOpenPdf }) {
         <blockquote>{q.source.text}</blockquote>
       </aside>
     </article>
+  );
+}
+
+// The RFP does not state a clear minimum for this question: a reviewer reads it and sets one, or the item stays
+// "needs review". The decision is about the RFP, not the company, so it is kept apart from the answer.
+function DecisionBox({ q, onDecide }) {
+  const current = q.decision ? q.decision.threshold : null;
+  const shown = current !== null ? String(current) : "";
+  const [text, setText] = useState(shown);
+  const [warning, setWarning] = useState("");
+  useEffect(() => setText(shown), [shown]);
+
+  function save() {
+    if (text.trim() === "") {
+      if (current !== null) onDecide(q, null);
+      return;
+    }
+    const n = parseAmount(text);
+    if (n === null) {
+      setWarning("Type a number, e.g. 3");
+      return;
+    }
+    setWarning("");
+    if (n !== current) onDecide(q, n);
+  }
+
+  return (
+    <div className={`q-decision${current !== null ? " set" : ""}`}>
+      <span className="q-decision-label">
+        {current !== null
+          ? `Minimum set by a reviewer: ${fmtNum(current)} ${q.unit || ""}`.trim()
+          : "The RFP does not state a clear minimum. Reviewer: read the RFP text and set the minimum to apply."}
+      </span>
+      <div className="q-number">
+        <input
+          className="text-input"
+          inputMode="decimal"
+          placeholder="e.g. 3"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={save}
+          onKeyDown={(e) => e.key === "Enter" && save()}
+          aria-label={`${q.qid} minimum set by reviewer`}
+        />
+        <span className="muted">{q.unit}</span>
+        {current !== null && (
+          <button type="button" className="btn secondary small-btn" onClick={() => onDecide(q, null)}>
+            Clear
+          </button>
+        )}
+      </div>
+      {current !== null && q.decision.updated_at && (
+        <span className="field-hint">Set {fmtDate(q.decision.updated_at.slice(0, 10), false)}; recorded in the answer history.</span>
+      )}
+      {warning && <span className="warning">{warning}</span>}
+    </div>
   );
 }
 

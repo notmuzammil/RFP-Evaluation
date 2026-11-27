@@ -59,7 +59,13 @@ The CDNS and SPHF tests use the real tenders and are skipped when the files are 
 |---|---|---|
 | Federal EPADS tender (digital) | `EPADS_SBD` profile: Bid Data Sheet, eligibility table, evaluation criteria with marks and slabs | CDNS P81748 |
 | Bid Data Sheet as "ITB x.y — value" table (Sindh SPPRA, PPRA, World Bank style; scanned or digital) | `BDS_TABLE` profile: BDS values, qualification items a) b) c) … | SPHF PK-SPHF-21-NC-NCB |
+| Eligibility table "# \| Criterion \| Requirement \| Evidence" (e.g. in the terms of reference), with any profile | `criteria_table.py`: used when it says it replaces the data sheet's requirements (the replaced items stay in Findings, marked) or when nothing else was found; the Evidence column becomes the document checklist | revised SPHF p.75–76 |
+| Forms signed by every bidder (affidavit, integrity pact, undertaking) | `forms.py`: checklist items when the RFP's lists don't already name them; an affidavit with no matching eligibility item also gets a yes/no question | SPHF p.79–80, CDNS p.67 |
 | Anything else | General rules only: bid security, validity, deadlines, penalties, uptime …; other requirements listed for review | — |
+
+Where the RFP gives no clear minimum (CDNS eligibility 4: "similar implementation … for at least three (3) years"),
+the question stays "needs review" until a reviewer sets the minimum on the question card. The decision is recorded in
+the question's history and is not copied to the company profile.
 
 ## Layout
 

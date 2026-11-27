@@ -143,6 +143,17 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         except service.AnswerError as exc:
             raise HTTPException(422, str(exc)) from None
 
+    @app.put("/api/rfps/{rfp_id}/decisions/{qid}")
+    def decision(rfp_id: str, qid: str, body: dict):
+        """A reviewer's minimum for a question whose threshold the RFP leaves unclear."""
+        ready_or_409(rfp_id)
+        try:
+            return service.save_decision(store, rfp_id, qid, body)
+        except KeyError:
+            raise HTTPException(404, "Question not found") from None
+        except service.AnswerError as exc:
+            raise HTTPException(422, str(exc)) from None
+
     @app.get("/api/rfps/{rfp_id}/answers/{qid}/history")
     def history(rfp_id: str, qid: str):
         rfp_or_404(rfp_id)

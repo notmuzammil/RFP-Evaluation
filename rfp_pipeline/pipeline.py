@@ -10,7 +10,7 @@ import re
 from dataclasses import asdict
 from pathlib import Path
 
-from . import __version__
+from . import __version__, criteria_table, forms
 from .cleaning import strip_headers_footers
 from .models import Finding, SourceRef
 from .normalize import search_text
@@ -127,6 +127,31 @@ def link_eligibility_to_evaluation(findings: list[dict]) -> None:
             best["data"].setdefault("also_eligibility", []).append(e["data"]["number"])
 
 
+def eligibility_table(pdf, pages, findings: list[dict], warnings: list[str]) -> list[dict]:
+    """A numbered "# | Criterion | Requirement | Evidence" table of eligibility criteria (often in the terms of
+    reference). It is used when it says it replaces the data sheet's qualification requirements, or when nothing else
+    was found; the replaced items stay in the findings, marked as replaced, so the change can be checked."""
+    table = criteria_table.read(pdf, pages)
+    if table is None:
+        return []
+    heading = table["heading"]
+    page = pages[heading.page - 1].printed or heading.page
+    current = [f for f in findings if "requirement" in f["data"] and "number" in f["data"]
+               and f["category"] != "EVAL_TECH"]
+    if current and not table["replaces"]:
+        warnings.append(f"A second list of eligibility criteria was found on page {page} ({heading.text}); "
+                        "only the data sheet's list is used — check both")
+        return []
+    for f in current:
+        f.update(category="OTHER", kind="informational",
+                 summary=f"Replaced by the eligibility criteria on page {page}: {f['summary']}",
+                 data={"replaced_by_page": page, "replaced": f["data"]})
+    if current:
+        warnings.append(f"The eligibility criteria on page {page} replace the data sheet's qualification "
+                        f"requirements (as the RFP states); {len(current)} replaced item(s) kept in Findings")
+    return criteria_table.findings(table, pages)
+
+
 def run(pdf: str | Path, ocr: bool = True, progress=None) -> dict:
     """progress(stage, done, total, note) is called as work advances (OCR reports per page)."""
     report = progress or (lambda *a, **k: None)
@@ -152,6 +177,8 @@ def run(pdf: str | Path, ocr: bool = True, progress=None) -> dict:
         facts += extractor.facts
         warnings += extractor.warnings
         parsed_sections = {s.title for s in sections if any(k in s.title.lower() for k in profile.PARSED_SECTIONS)}
+    findings += eligibility_table(pdf, pages, findings, warnings)
+    findings += forms.findings(forms.find(pages), findings)
     facts += extract_facts(paragraphs)
     findings += merge_facts(facts)
     link_eligibility_to_evaluation(findings)

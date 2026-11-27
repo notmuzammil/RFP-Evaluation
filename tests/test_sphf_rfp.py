@@ -68,7 +68,13 @@ class SphfRfpTest(unittest.TestCase):
 
     def test_questions(self):
         by_type = {q["type"] for q in self.questions}
-        self.assertEqual(len(self.questions), 5)
+        self.assertEqual(len(self.questions), 8)
+        # the affidavit form (p.80) has no eligibility item, so it gets its own question; both forms are documents
+        affidavit = next(q for q in self.questions if q["group"] == "bid_rules" and "Affidavit" in q["text"])
+        self.assertIn("not blacklisted", affidavit["text"])
+        self.assertEqual(affidavit["source"]["pdf_page"], 80)
+        docs = sorted(q["text"] for q in self.questions if q["group"] == "documents")
+        self.assertEqual(docs, ["Affidavit (non-blacklisting) on PKR 200 stamp paper", "Integrity Pact"])
         turnover = next(q for q in self.questions if q["type"] == "number_series")
         self.assertEqual(turnover["fields"], ["FY 2024-25", "FY 2025-26"])   # deadline Oct 2026, last two FYs
         self.assertEqual(turnover["rule"], {"kind": "avg_min", "threshold": 10e6, "unit": "PKR"})

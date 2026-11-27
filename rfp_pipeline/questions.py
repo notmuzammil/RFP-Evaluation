@@ -61,6 +61,20 @@ def _place(text: str) -> str:
     return f" in {m.group(1)}" if m else ""
 
 
+AFFIDAVIT_POINTS = [
+    (r"blacklist", "not blacklisted"),
+    (r"litigation", "not in litigation"),
+    (r"bankrupt|liquidation|insolven", "not bankrupt or in liquidation"),
+    (r"fraud|corruption|collusion|money laundering", "no conviction for fraud or corruption"),
+    (r"conflict of interest", "no conflict of interest"),
+]
+
+
+def _affidavit_points(s: str) -> list[str]:
+    """What an affidavit asks the bidder to confirm, in the order of the list above."""
+    return [text for pattern, text in AFFIDAVIT_POINTS if re.search(pattern, s)]
+
+
 def _years(s: str) -> int | None:
     years = [d["value"] for d in parse_durations(s) if d["unit"] == "year"]
     return min(years) if years else None
@@ -131,6 +145,7 @@ class QuestionBuilder:
                 linked.add(t["data"]["number"])
             self._eligibility(f, t)
         self._bid_rules()
+        self._forms()
         for n, t in sorted(self.evals.items()):
             if n not in linked:
                 self._scored_only(t)
@@ -143,6 +158,14 @@ class QuestionBuilder:
 
     # ---- eligibility (knock-out), optionally also scored --------------------------------------------------------
     def _eligibility(self, f: dict, t: dict | None) -> None:
+        before = len(self.questions)
+        self._eligibility_question(f, t)
+        evidence = f["data"].get("evidence")
+        for q in self.questions[before:]:   # the RFP's own list of proof for this criterion
+            if evidence and "Proof:" not in q["help"]:
+                q["help"] = f"{q['help']} Proof: {evidence}.".strip()
+
+    def _eligibility_question(self, f: dict, t: dict | None) -> None:
         req = f["data"]["requirement"]
         s = search_text(req)
         scoring = _scoring(t)
@@ -216,17 +239,42 @@ class QuestionBuilder:
             self._bid_security(f)
             return
 
+        criterion = f["data"].get("criterion")
+        points = _affidavit_points(s)
         if re.search(r"affidavit|blacklist|litigation", s):
-            text = ("Can the company truthfully sign the required affidavit (not blacklisted, not in litigation, "
-                    "as stated in this requirement)?")
+            text = (f"Can the company truthfully sign an affidavit confirming: {'; '.join(points)}?" if points
+                    else "Can the company truthfully sign the required affidavit?")
         elif re.search(r"\batl\b|active taxpayer|tax", s):
             text = "Is the company registered with the tax authorities and on the Active Taxpayer List (ATL) as required?"
+        elif re.search(r"undertaking|declaration|integrity pact|compliance statement", s):
+            m = re.search(r"((?:[A-Z][\w&-]*\s+(?:and\s+|of\s+)?)*(?:Undertaking|Declaration|Integrity Pact))", req)
+            name = re.sub(r"^(?:Signed|Duly signed|A signed)\s+", "", m.group(1)) if m else "undertaking"
+            text = f"Will the company sign and submit the {name} as required?"
         elif re.search(r"regist|secp|pec\b|pseb|license|licence", s):
             text = "Does the company hold the registration(s) required here?"
+        elif criterion:
+            text = f"Does the company meet the “{criterion}” requirement?"
         else:
             text = "Does the company meet this requirement?"
         self._add("eligibility", f, text, "yes_no", mandatory=True, rule={"kind": "yes"}, scoring=scoring,
                   profile_key=f"req:{search_text(req)[:120]}", help_text=also.strip())
+
+    def _forms(self) -> None:
+        """An affidavit form the bidder must sign, when no eligibility question already covers it."""
+        for f in self.findings:
+            if f["category"] != "DOC_REQ" or f["data"].get("form") != "affidavit":
+                continue
+            if any(re.search(r"affidavit|blacklist", q["text"] + " " + q["source"]["text"], re.I)
+                   for q in self.questions if q["group"] != "documents"):
+                continue
+            src = _source(f)
+            points = _affidavit_points(search_text(src["text"]))
+            what = f": {'; '.join(points)}" if points else " everything it states"
+            self._add("bid_rules", f, f"Can the company truthfully sign the {f['data']['document']} (form on page "
+                                      f"{src['page']}), confirming{what}?", "yes_no",
+                      mandatory=True, rule={"kind": "yes"}, profile_key="form:affidavit",
+                      help_text="Signed by every bidder and submitted with the bid. The form's text is quoted on the "
+                                "right.")
 
     # ---- bid rules -------------------------------------------------------------------------------------------
     def _bid_security(self, f: dict | None) -> None:

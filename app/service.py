@@ -86,9 +86,44 @@ def method_of(result: dict) -> dict | None:
     return m["data"] if m else None
 
 
-def questions_view(store: Store, rfp_id: str) -> dict:
+# ---- reviewer decisions ---------------------------------------------------------------------------------------
+# When the RFP does not state a clear minimum (CDNS eligibility 4: "similar implementation ... for at least three (3)
+# years": three projects, or three years?), the app does not guess: a reviewer reads the RFP and sets the minimum.
+# The decision is stored apart from the company's answer (it is about the RFP, not the company), is logged in the
+# question's history, and is never copied to the company profile.
+
+def decidable(q: dict) -> bool:
+    """A mandatory number question whose minimum the RFP does not state clearly."""
+    return (q["mandatory"] and q["type"] in ("count", "number", "number_series")
+            and (q.get("rule") or {}).get("threshold") is None)
+
+
+def _unclear_minimum(flag: str) -> bool:
+    return "minimum" in flag and ("not clear" in flag or "not found" in flag)
+
+
+def _apply_decisions(questions: list[dict], decisions: dict[str, dict]) -> list[dict]:
+    """The questions as the evaluator should see them: a reviewer's minimum becomes the rule."""
+    for q in questions:
+        q["decidable"] = decidable(q)
+        q["decision"] = decisions.get(q["qid"]) if q["decidable"] else None
+        if q["decision"]:
+            kind = (q.get("rule") or {}).get("kind") or ("sum_min" if q["type"] == "number_series" else "min")
+            q["rule"] = {**(q.get("rule") or {}), "kind": kind, "threshold": q["decision"]["threshold"],
+                         "set_by": "reviewer"}
+            # the warning is answered by the decision; the decision itself stays visible on the question
+            q["flags"] = [f for f in q["flags"] if not _unclear_minimum(f)]
+    return questions
+
+
+def _load(store: Store, rfp_id: str) -> tuple[list[dict], dict]:
     questions = store.load_json(rfp_id, "questions.json") or []
     result = store.load_json(rfp_id, "result.json") or {"findings": []}
+    return _apply_decisions(questions, store.decisions(rfp_id)), result
+
+
+def questions_view(store: Store, rfp_id: str) -> dict:
+    questions, result = _load(store, rfp_id)
     answers = store.answers(rfp_id)
     profile = store.profile()
     for q in questions:
@@ -98,13 +133,35 @@ def questions_view(store: Store, rfp_id: str) -> dict:
 
 
 def save_answer(store: Store, rfp_id: str, qid: str, body: dict) -> dict:
-    questions = store.load_json(rfp_id, "questions.json") or []
+    questions, result = _load(store, rfp_id)
     q = next((x for x in questions if x["qid"] == qid), None)
     if q is None:
         raise KeyError(qid)
     store.save_answer(rfp_id, qid, clean_answer(q, body))
-    result = store.load_json(rfp_id, "result.json")
     return evaluate(questions, store.answers(rfp_id), method_of(result))
+
+
+def save_decision(store: Store, rfp_id: str, qid: str, body: dict) -> dict:
+    """body {"threshold": 3, "note": "..."} sets the minimum; {"threshold": null} removes the decision.
+    Returns the whole questions view, since the question's rule and warnings change too."""
+    questions = store.load_json(rfp_id, "questions.json") or []
+    q = next((x for x in questions if x["qid"] == qid), None)
+    if q is None:
+        raise KeyError(qid)
+    if not decidable(q):
+        raise AnswerError("this question's minimum is stated in the RFP and cannot be changed")
+    raw = body.get("threshold")
+    if raw in (None, ""):
+        store.save_decision(rfp_id, qid, None)
+    else:
+        try:
+            threshold = float(str(raw).replace(",", ""))
+        except ValueError:
+            raise AnswerError(f"'{raw}' is not a number") from None
+        if threshold < 0:
+            raise AnswerError("the minimum cannot be negative")
+        store.save_decision(rfp_id, qid, {"threshold": threshold, "note": str(body.get("note") or "")[:500]})
+    return questions_view(store, rfp_id)
 
 
 def save_to_profile(store: Store, rfp_id: str) -> int:

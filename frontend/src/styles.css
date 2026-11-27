@@ -363,6 +363,14 @@ table.results { width: 100%; min-width: 640px; border-collapse: collapse; font-s
   display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap;
   padding: 8px 10px; border-radius: var(--r-sm); background: var(--suitable-soft); color: var(--suitable); font-size: 12px;
 }
+.q-decision {
+  display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: var(--r-sm);
+  border: 1px dashed var(--moderate); background: var(--moderate-soft); font-size: 12px;
+}
+.q-decision.set { border-style: solid; border-color: var(--line); background: var(--soft); }
+.q-decision-label { font-weight: 600; color: var(--moderate); }
+.q-decision.set .q-decision-label { color: var(--navy); }
+.q-decision .text-input { max-width: 120px; background: var(--card); }
 .q-inputs { display: flex; flex-direction: column; gap: 8px; }
 .q-number { display: flex; align-items: center; gap: 8px; }
 .q-number .text-input { max-width: 180px; }

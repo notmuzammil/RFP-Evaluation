@@ -117,8 +117,12 @@ class CdnsRfpTest(unittest.TestCase):
 
     def test_documents_checklist(self):
         docs = [f for f in self.findings if f["category"] == "DOC_REQ"]
-        self.assertEqual(len(docs), 17)
-        self.assertIn("Ready POC/MVP", [d["summary"] for d in docs])
+        listed = [d for d in docs if "form" not in d["data"]]
+        self.assertEqual(len(listed), 17)          # BDS 6 "documents required along with the bid"
+        self.assertIn("Ready POC/MVP", [d["summary"] for d in listed])
+        # plus the Integrity Pact form (p.67, contracts worth Rs.10 million or more), not in the BDS list
+        forms = [d for d in docs if "form" in d["data"]]
+        self.assertEqual([(d["summary"], d["sources"][0]["printed_page"]) for d in forms], [("Integrity Pact", 67)])
 
     def test_every_finding_cites_a_page(self):
         for f in self.findings:

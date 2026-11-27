@@ -65,6 +65,16 @@ export default function TenderPage({ id, tab }) {
     }
   }
 
+  async function decide(q, threshold) {
+    try {
+      const view = await api.decide(id, q.qid, threshold);
+      setData((d) => ({ ...d, questions: view.questions, evaluation: view.evaluation }));
+      notify(threshold === null ? `${q.qid}: reviewer minimum removed` : `${q.qid}: minimum set to ${fmtNum(threshold)}`);
+    } catch (err) {
+      notify(`${q.qid}: ${err.message}`);
+    }
+  }
+
   async function saveProfile() {
     try {
       const r = await api.saveToProfile(id);
@@ -142,6 +152,7 @@ export default function TenderPage({ id, tab }) {
                   filter={filter}
                   onFilter={setFilter}
                   onAnswer={answer}
+                  onDecide={decide}
                   onOpenPdf={openPdf}
                 />
               </>
@@ -205,6 +216,9 @@ function Kpis({ ev, result, questions, filter, onFilter }) {
   const pct = ev.total_questions ? Math.round((100 * ev.answered) / ev.total_questions) : 0;
   const toggle = (name) => onFilter(filter === name ? "all" : name);
   const outlook = { likely_pass: "likely to pass", likely_fail: "likely to fail", uncertain: "not certain yet" };
+  // a bidder that fails a knock-out criterion is not scored at all, so "likely to pass" would mislead
+  const knockedOut = ev.verdict === "not_eligible";
+  const scoreTone = !score || knockedOut ? "" : score.outlook === "likely_pass" ? "tone-good" : score.outlook === "likely_fail" ? "tone-bad" : "tone-warn";
   return (
     <div className="kpis">
       <div className="kpi kpi-primary">
@@ -217,14 +231,16 @@ function Kpis({ ev, result, questions, filter, onFilter }) {
           {ev.answered} of {ev.total_questions} answered
         </span>
       </div>
-      <div className={`kpi ${score ? (score.outlook === "likely_pass" ? "tone-good" : score.outlook === "likely_fail" ? "tone-bad" : "tone-warn") : ""}`}>
+      <div className={`kpi ${scoreTone}`}>
         <span className="kpi-label">
           <span className="kpi-dot" aria-hidden="true" />
           Technical score
         </span>
         <span className="kpi-value">{score ? fmtRange(score.min, score.max) : "—"}</span>
         <span className="kpi-sub">
-          {score
+          {score && knockedOut
+            ? `of ${fmtNum(score.total)} · not eligible, so the score does not count`
+            : score
             ? `of ${fmtNum(score.total)}${score.passing != null ? ` · pass ≥ ${fmtNum(score.passing)}` : ""}${score.outlook ? ` · ${outlook[score.outlook]}` : ""}`
             : method
               ? "No technical marks: lowest evaluated bid"

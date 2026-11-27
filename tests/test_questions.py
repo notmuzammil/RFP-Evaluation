@@ -73,7 +73,7 @@ class CdnsQuestionsTest(unittest.TestCase):
         self.assertEqual(groups.count("eligibility"), 6)      # eligibility #7 (bid security) is under bid rules
         self.assertEqual(groups.count("bid_rules"), 3)
         self.assertEqual(groups.count("scoring"), 5)
-        self.assertEqual(groups.count("documents"), 17)
+        self.assertEqual(groups.count("documents"), 18)   # 17 from BDS 6 + the Integrity Pact form
         turnover = self.by_criterion(3)
         self.assertEqual(turnover["type"], "number_series")
         self.assertEqual(turnover["fields"], ["FY 2023-24", "FY 2024-25", "FY 2025-26"])
@@ -137,7 +137,7 @@ class CdnsQuestionsTest(unittest.TestCase):
         self.assertEqual(ev["score"]["min"], 0)
         self.assertEqual(ev["score"]["max"], 60)
         self.assertEqual(ev["score"]["outlook"], "uncertain")
-        self.assertEqual(len(ev["documents_to_prepare"]), 17)
+        self.assertEqual(len(ev["documents_to_prepare"]), 18)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
-"""Storage: SQLite for jobs, answers (with full history) and the company profile; files for PDFs and results.
+"""Storage: SQLite for jobs, answers (with full history), reviewer decisions and the company profile; files for PDFs
+and results.
 
 Layout under DATA_DIR ($RFP_DATA_DIR, default ./data):
     app.db
@@ -27,6 +28,10 @@ CREATE TABLE IF NOT EXISTS answers (
 CREATE TABLE IF NOT EXISTS answer_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, rfp_id TEXT NOT NULL, qid TEXT NOT NULL, answer TEXT NOT NULL,
     at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS decisions (
+    rfp_id TEXT NOT NULL, qid TEXT NOT NULL, decision TEXT NOT NULL, updated_at TEXT NOT NULL,
+    PRIMARY KEY (rfp_id, qid)
 );
 CREATE TABLE IF NOT EXISTS profile (
     key TEXT PRIMARY KEY, value TEXT NOT NULL, source_rfp TEXT, updated_at TEXT NOT NULL
@@ -101,7 +106,7 @@ class Store:
     def delete_rfp(self, rfp_id: str) -> None:
         import shutil
         with self._lock, self._conn() as c:
-            for table in ("answers", "answer_log"):
+            for table in ("answers", "answer_log", "decisions"):
                 c.execute(f"DELETE FROM {table} WHERE rfp_id=?", (rfp_id,))
             c.execute("DELETE FROM rfps WHERE id=?", (rfp_id,))
         shutil.rmtree(self.folder(rfp_id), ignore_errors=True)
@@ -144,6 +149,25 @@ class Store:
             rows = c.execute("SELECT answer, at FROM answer_log WHERE rfp_id=? AND qid=? ORDER BY id",
                              (rfp_id, qid)).fetchall()
         return [{"answer": json.loads(r["answer"]), "at": r["at"]} for r in rows]
+
+    # ---- reviewer decisions (where the RFP is unclear) ------------------------------------------------------
+    def decisions(self, rfp_id: str) -> dict[str, dict]:
+        with self._conn() as c:
+            rows = c.execute("SELECT qid, decision, updated_at FROM decisions WHERE rfp_id=?", (rfp_id,)).fetchall()
+        return {r["qid"]: {**json.loads(r["decision"]), "updated_at": r["updated_at"]} for r in rows}
+
+    def save_decision(self, rfp_id: str, qid: str, decision: dict | None) -> None:
+        """decision None removes it. Every change is also written to the answer history of the question."""
+        t = now()
+        logged = json.dumps({"reviewer_decision": decision}, ensure_ascii=False)
+        with self._lock, self._conn() as c:
+            if decision is None:
+                c.execute("DELETE FROM decisions WHERE rfp_id=? AND qid=?", (rfp_id, qid))
+            else:
+                c.execute("INSERT INTO decisions VALUES (?,?,?,?) ON CONFLICT(rfp_id, qid) DO UPDATE SET "
+                          "decision=excluded.decision, updated_at=excluded.updated_at",
+                          (rfp_id, qid, json.dumps(decision, ensure_ascii=False), t))
+            c.execute("INSERT INTO answer_log (rfp_id, qid, answer, at) VALUES (?,?,?,?)", (rfp_id, qid, logged, t))
 
     # ---- company profile -----------------------------------------------------------------------------------
     def profile(self) -> dict[str, dict]:

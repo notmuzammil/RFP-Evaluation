@@ -36,6 +36,8 @@ export const api = {
   result: (id) => request("GET", `/api/rfps/${id}/result`),
   questions: (id) => request("GET", `/api/rfps/${id}/questions`),
   answer: (id, qid, payload) => request("PUT", `/api/rfps/${id}/answers/${qid}`, payload),
+  // a reviewer's minimum where the RFP is unclear; threshold null removes it. Returns the whole questions view.
+  decide: (id, qid, threshold) => request("PUT", `/api/rfps/${id}/decisions/${qid}`, { threshold }),
   saveToProfile: (id) => request("POST", `/api/rfps/${id}/profile`),
   profile: () => request("GET", "/api/profile"),
   deleteProfile: (key) => request("DELETE", `/api/profile/${encodeURIComponent(key)}`),
